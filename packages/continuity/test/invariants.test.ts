@@ -93,7 +93,7 @@ describe("live mode configuration", () => {
   });
   it("refuses fake providers and plain configs", () => {
     expect(() => new Continuity({ mode: "live", store, hmacKey: "k".repeat(32), providers: [fakeSms()] })).toThrow(/sandbox-only/);
-    expect(() => new Continuity({ mode: "live", store, hmacKey: "k".repeat(32), providers: [{ name: "twilio" }] })).toThrow(/not in v0/);
+    expect(() => new Continuity({ mode: "live", store, hmacKey: "k".repeat(32), providers: [{ name: "twilio" }] })).toThrow(/simulated in sandbox only/);
   });
 });
 

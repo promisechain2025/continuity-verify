@@ -2,7 +2,7 @@
 
 Phone verification with **SMS as the last resort** and the security holds on by default: SIM-change holds, damage caps, no-downgrade, a pumping breaker and the roaming rule. Two calls, the same shape as Twilio Verify. Behaviour follows the design spec [`docs/DESIGN.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/DESIGN.md) and the API doc [`docs/LIBRARY_API.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
-**Status:** pre-release, **sandbox only; not yet on npm**, Apache-2.0. v0 runs in sandbox only: fake providers, nothing is sent and nothing is charged. Real provider adapters, PhonePass and recovery are out of scope.
+**Status:** pre-release, **sandbox only; not yet on npm**, Apache-2.0. v0 runs in sandbox only: fake providers, nothing is sent and nothing is charged. The first real provider adapter (Africa's Talking) is included but has only been tested against mocked responses; PhonePass and recovery are out of scope.
 
 ## Install
 
@@ -83,6 +83,29 @@ const r = await v.check(s.id, s.next.type === "enter_code" ? { code: userTypedCo
 | `+254700000003` | lookup reports a SIM change 1 h ago; 72 h hold |
 | `+254700000004` | pumping breaker open for this route |
 | `+254700000005` | SMS code; the user replies NO; vetoed |
+
+## Africa's Talking (first real provider)
+
+```ts
+import { Continuity, africastalking } from "@promisechain/continuity";
+
+const at = africastalking({
+  username: "sandbox",
+  apiKey: process.env.AT_API_KEY!,
+  shortCode: "20880",          // optional: enables reverse MO-SMS
+  sandbox: true,               // AT sandbox endpoint (simulator, no charge)
+  webhookAuth: { mode: "url_token", token: process.env.AT_WEBHOOK_TOKEN! },
+});
+const v = new Continuity({ mode: "live", providers: [at], store: myPersistentStore, hmacKey });
+
+// your callback route (AT posts form-encoded bodies)
+app.post("/hooks/at/:token", async (req, res) => {
+  const result = await v.webhook({ provider: "africastalking", url: req.originalUrl, body: req.body });
+  res.sendStatus(200);
+});
+```
+
+Covers SMS codes (generated and checked by the adapter), the "reply NO" notice, incoming SMS for reverse MO-SMS and NO replies, inbound voice callbacks for missed calls, and delivery reports (reported, not a proof). Not covered: AT SIM-swap lookup, WhatsApp, USSD. AT does not sign callbacks, so `webhookAuth` (a `url_token` made with `generateWebhookToken()`, or an IP allowlist) is required. Retry caveat: after a timeout or lost response, a retry sends the same code again, so the user may get two identical SMS. Details: [`docs/LIBRARY_API.md` §8a](../../docs/LIBRARY_API.md).
 
 ## Errors
 

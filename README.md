@@ -75,7 +75,7 @@ Full list, with policy keys: [`docs/LIBRARY_API.md` §6](docs/LIBRARY_API.md).
 
 ## Sandbox
 
-The default mode is **sandbox**: fake providers, nothing is sent, nothing is charged. Magic test numbers (`+254700000001` to `+254700000005`), a test clock and `v.sandbox.complete(id)` make every path testable. Live mode must be asked for explicitly and needs a persistent store and real providers; **real provider adapters are not in v0**.
+The default mode is **sandbox**: fake providers, nothing is sent, nothing is charged. Magic test numbers (`+254700000001` to `+254700000005`), a test clock and `v.sandbox.complete(id)` make every path testable. Live mode must be asked for explicitly and needs a persistent store and real providers. The first real adapter, **Africa's Talking** (`africastalking()`), is included; its `sandbox: true` setting targets AT's sandbox endpoint.
 
 ## Documentation
 

@@ -16,3 +16,17 @@ export {
   fakeLookup,
 } from "./fakes.js";
 export * from "./types.js";
+export {
+  africastalking,
+  generateWebhookToken,
+  ipMatches,
+  AFRICASTALKING_SMS_URL,
+  AFRICASTALKING_REJECT_CALL_XML,
+  AFRICASTALKING_DEFAULT_PREFIXES,
+  type AfricasTalkingConfig,
+  type AfricasTalkingProvider,
+  type AfricasTalkingWebhookAuth,
+  type AfricasTalkingWebhookRequest,
+  type AfricasTalkingDeliveryReport,
+  type AfricasTalkingCallback,
+} from "./providers/africastalking.js";

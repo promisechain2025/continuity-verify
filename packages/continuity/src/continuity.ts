@@ -142,7 +142,7 @@ export class Continuity {
         if (!isProvider(p)) {
           throw new ContinuityError(
             "INVALID_CONFIG",
-            `provider "${p.name}": real adapters are not in v0; pass a Provider implementation`,
+            `provider "${p.name}": a plain provider config is simulated in sandbox only; in live mode pass a Provider implementation such as africastalking({ ... })`,
           );
         }
         if (p.sandboxOnly) {
@@ -285,8 +285,10 @@ export class Continuity {
           verificationId: id,
           ...(rec.nonce !== undefined ? { nonce: rec.nonce } : {}),
         })) ?? {};
-      } catch {
+      } catch (e) {
         // No fallback to a weaker method: the app decides what to do.
+        // A ContinuityError from a real adapter (INVALID_PHONE, RATE_LIMITED, ...) keeps its code.
+        if (e instanceof ContinuityError) throw e;
         throw new ContinuityError("PROVIDER_ERROR", `provider "${provider.name}" failed to start`, {
           provider: provider.name,
         });
@@ -385,8 +387,9 @@ export class Continuity {
               ...(proof.token !== undefined ? { token: proof.token } : {}),
             })
           )?.ok ?? false;
-        } catch {
+        } catch (e) {
           await this.save(rec);
+          if (e instanceof ContinuityError) throw e;
           throw new ContinuityError("PROVIDER_ERROR", `provider "${rec.provider}" failed to check`, {
             ...(rec.provider !== undefined ? { provider: rec.provider } : {}),
           });

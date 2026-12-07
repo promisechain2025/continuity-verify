@@ -114,7 +114,7 @@ policy: {
 
 ## 8. Providers
 
-Phase 1 adapters (v0 implements **fake/sandbox only**; real adapters are thin wrappers and come later):
+Phase 1 adapters (v0 implements fake/sandbox providers plus the first real adapter, Africa's Talking, §8a):
 
 | Provider | Use |
 |---|---|
@@ -125,6 +125,86 @@ Phase 1 adapters (v0 implements **fake/sandbox only**; real adapters are thin wr
 | WhatsApp (Cloud API) | reverse WhatsApp (inbound) and auth templates |
 
 Each provider implements the same small interface (`Provider` in `src/types.ts`): `methods` and `prefixes` (which proofs, in which countries), `cost`, `start(req)`, `check(req)`, `sendNotice?(phone, text)`, `lookupSimSwap?(number)`, `parseWebhook?(request)`. In sandbox, a plain config such as `{ name: "twilio", ... }` is simulated by a fake. The router orders them by cost and capability per market; it does not hard-code any vendor.
+
+### 8a. Africa's Talking adapter (first real provider)
+
+`africastalking(config)` returns a `Provider` that talks to Africa's Talking's public REST API with `fetch` (no SDK). It is not marked sandbox-only, so it can be used in live mode. `sandbox: true` points it at AT's **sandbox** endpoint (the simulator; nothing is delivered to real phones, nothing is charged).
+
+```ts
+import { Continuity, africastalking } from "@promisechain/continuity";
+
+const at = africastalking({
+  username: "sandbox",            // always "sandbox" in the AT sandbox
+  apiKey: process.env.AT_API_KEY!, // the sandbox app's API key
+  senderId: undefined,             // optional registered sender ID for outbound SMS
+  shortCode: "20880",              // optional two-way short code: enables reverse MO-SMS
+  voiceNumber: "+254711082300",    // optional AT voice number: enables missed call
+  sandbox: true,
+  webhookAuth: { mode: "url_token", token: process.env.AT_WEBHOOK_TOKEN! },
+});
+
+const v = new Continuity({
+  mode: "live",                    // live mode = real adapters; use AT's sandbox endpoint for a safe first run
+  providers: [at],
+  store: myPersistentStore,
+  hmacKey: process.env.CONTINUITY_HMAC_KEY!,
+});
+```
+
+**Config**
+
+| Key | Meaning |
+|---|---|
+| `username`, `apiKey` | AT app username and API key. Sandbox and live keys are separate. `sandbox: true` requires `username: "sandbox"`; `sandbox: false` refuses it |
+| `sandbox` | **required**, never inferred: `true` → `https://api.sandbox.africastalking.com/version1/messaging`; `false` → `https://api.africastalking.com/version1/messaging` |
+| `senderId?` | `from` on outbound SMS (registered alphanumeric sender ID or short code). Omitted: AT's default sender |
+| `shortCode?` | two-way / premium short code users text to. Enables `mo_sms`; becomes `next.url` (`sms:<shortCode>?body=Verify <nonce>`) |
+| `voiceNumber?` | AT voice number users call. Enables `missed_call`; becomes `next.number` |
+| `webhookAuth` | **required**: `{ mode: "url_token", token }` (≥ 16 chars), `{ mode: "ip_allowlist", allow: [ip or CIDR] }` or `{ mode: "insecure_none" }` |
+| `store?` | where SMS codes are kept (as a keyed hash) between start and check. Default: process memory. Several instances need a shared store |
+| `codeTtlMinutes?`, `codeLength?` | default 10 and 6; keep in step with `policy.expiryMinutes` and `policy.codeLength` |
+| `codeMessage?` | `(code, ttlMinutes) => string` for the SMS text |
+| `prefixes?`, `cost?` | routing coverage (default: +254, +234, +256, +255, +250, +265, +260, +233) and per-method cost |
+| `maxRetries?`, `timeoutMs?`, `retryBackoffMs?` | default 2 retries, 10 s timeout, 250 ms backoff doubling |
+| `onDeliveryReport?` | called for each delivery-report callback |
+
+**What it covers**
+
+| Library need | AT feature | Status |
+|---|---|---|
+| `sms_code` send | `POST /version1/messaging`, form-encoded, `apiKey` header, `bulkSMSMode=1` | **covered**. The adapter generates the code, sends it, and stores only `HMAC(code, verificationId)`; `check` compares locally, one-time use |
+| Notice ("reply NO to cancel") | same send endpoint | **covered** (`sendNotice`) |
+| `mo_sms` receive | Incoming Messages callback (`from`, `text`, `to`, …) → `{ type: "message", channel: "sms" }` | **covered** when `shortCode` is set |
+| "NO" reply webhook | the same Incoming Messages callback | **covered**; the router vetoes the hold |
+| `missed_call` | Voice callback for an inbound call (`isActive=1`, `direction=Inbound`, `callerNumber`) → `{ type: "missed_call" }` | **covered** when `voiceNumber` is set. The app's voice callback route must answer AT with `AFRICASTALKING_REJECT_CALL_XML` (`<Response><Reject/></Response>`) so the call is not answered. Whether a rejected call is free for the caller is not stated by AT; check it in the AT sandbox before relying on it |
+| Delivery status | Delivery Reports callback (`id`, `status`, `phoneNumber`, `failureReason`, …) | **parsed, not a proof**: `at.parseCallback(req)` returns `{ kind: "delivery_report", report }`, `at.deliveryStatus(messageId)` and `onDeliveryReport`. The router ignores it |
+| SIM-swap lookup | AT Insights SIM Swap (`insights.africastalking.com/v1/sim-swap`) | **not covered**: the synchronous answer has no last-swap date (it arrives on a separate async callback), so it can't fill `SimLookup.lastSimChangeAt` yet |
+| WhatsApp | — | not covered (AT is not used for WhatsApp here) |
+| USSD | — | not covered |
+
+**Callbacks are unsigned.** AT's documentation describes no signature or HMAC on its callbacks. The adapter therefore requires `webhookAuth`:
+
+- `url_token`: put a long random secret (`generateWebhookToken()`) in the callback URL registered in the AT dashboard, as the last path segment (`https://api.example.com/hooks/at/<secret>`) or `?token=<secret>`. Pass the URL your route received as `url`: `v.webhook({ provider: "africastalking", url: req.url, body })`. Compared in constant time.
+- `ip_allowlist`: pass the socket's peer address as `remoteIp`. AT does not publish callback IP ranges, so get them from AT. Don't trust `X-Forwarded-For` unless your own proxy sets it.
+- `insecure_none`: accepts anything; only for a sandbox behind a tunnel you control.
+
+A rejected callback throws `ContinuityError("PROVIDER_ERROR")` from `v.webhook`, so it can never prove a number or veto a hold. Serve callbacks over HTTPS only.
+
+**Errors** (all `ContinuityError`, `provider: "africastalking"`, no secrets in the message):
+
+| AT result | Code | Retried |
+|---|---|---|
+| recipient `statusCode` 403 InvalidPhoneNumber, 404 UnsupportedNumberType | `INVALID_PHONE` | no |
+| recipient 401 RiskHold, 402 InvalidSenderId, 405 InsufficientBalance, 406 UserInBlacklist, 407 CouldNotRoute, 409 DoNotDisturbRejection, 5xx | `PROVIDER_ERROR` | no |
+| HTTP 401/403 (bad username or API key) | `PROVIDER_ERROR` | no |
+| HTTP 429 | `RATE_LIMITED` (with `retryAfter` if AT sends it) | yes |
+| HTTP 5xx, network error, timeout | `PROVIDER_ERROR` | yes |
+
+The router passes an adapter's `ContinuityError` through with its own code (previously every provider failure became `PROVIDER_ERROR`). A failure never falls back to a weaker method.
+
+**Retry caveat:** a timeout or lost response may mean AT accepted the message. A retry sends the **same** code again, so the user may get two identical SMS. Reduce `maxRetries` if that matters.
+
+**Pumping breaker and holds** are the router's and apply unchanged: the breaker counts each SMS-code start and, when tripped, moves the prefix to MO-SMS or missed call (AT then sends nothing); SMS-code and unconfirmed MO-SMS / missed-call proofs get the 24 h weak-proof hold and the notice.
 
 ## 9. Webhooks and events
 
@@ -250,4 +330,4 @@ Out of scope for v0, planned for v1:
 1. Client SDK plus attestation (verify a WebAuthn or App Attest assertion inside `check`).
 2. A wider roaming / home-MCC table.
 3. A Python SDK with the same method names.
-4. Real provider adapters (Twilio, Vonage, Firebase, Telnyx, Africa's Talking, WhatsApp) behind live mode.
+4. Real provider adapters behind live mode: **Africa's Talking is in (§8a)**; Twilio, Vonage, Firebase, Telnyx and WhatsApp are still to come. Also for AT: SIM-swap lookup.
