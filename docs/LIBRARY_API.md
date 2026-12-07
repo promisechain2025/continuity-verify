@@ -1,0 +1,253 @@
+# LIBRARY API: Continuity verification library
+
+Status: **the API of library v0** (`packages/continuity/`, pre-release, **sandbox only**). Source of truth for the design: `docs/DESIGN.md` (ladder, invariants, F1–F12, roaming rule).
+
+## 1. Goal
+
+A developer swaps SMS verification for the v2.4 router in **two calls, the same shape as Twilio Verify**, with the security holds on by default and no policy file to write. Nothing about the design is exposed unless asked for.
+
+- **Server SDK first:** TypeScript/Node (Apache-2.0), then Python with the same method names.
+- **Client snippets** (not SDKs in v0): Android, iOS, web.
+- **Integrate in 15 lines or fewer**; a Twilio Verify migration in 5.
+- **Safe defaults:** first-proof ladder, SIM-swap lookup, 24 h hold, damage caps, no-downgrade, pumping budget.
+- **Signup and re-verification only, never account recovery.** The library refuses recovery use (see §7).
+
+## 2. The whole API (Phase 1)
+
+| Call | What it does | Twilio Verify equivalent |
+|---|---|---|
+| `new Continuity({ providers, policy?, store?, mode?, clock?, hmacKey? })` | Creates the router. Runs in **sandbox** by default. Live needs `mode: "live"`, an `hmacKey` (32+ bytes), a shared `store` that declares `persistent: true` (`MemoryStore` is refused) and real providers | `Twilio(sid, token).verify.v2.services(SID)` |
+| `v.start(phone, { appId?, context?, device?, exclude? })` | Picks the best available proof for this number and device and starts it | `verifications.create({ to, channel })` |
+| `v.check(id, proof?)` | Confirms the proof (typed code, silent result, inbound message). Returns verified, SIM status, hold, caps. Called again later it reports whether a hold has ended; `{ existingDeviceApproved: true, deviceKeyHash }` clears it at once, **only if `deviceKeyHash` is the key of the device bound before this verification** | `verificationChecks.create({ to, code })` |
+| `v.on(event, handler)` | Events for holds, vetoes and risk changes | none |
+| `v.webhook(request)` | Turns a provider callback (inbound WhatsApp, MO-SMS, missed call, "NO" reply) into a result | none |
+
+**Phase 2 (PhonePass), added later, same object:** `v.present({ appId })` (client-side helper that asks the wallet for a credential) and `v.verifyPresentation(token)` (checks it locally for about $0).
+
+That's five Phase 1 calls. Everything else is data in and data out.
+
+## 3. Quickstart (14 lines)
+
+```ts
+import { Continuity } from "@promisechain/continuity";
+
+const v = new Continuity({
+  providers: [{ name: "twilio", accountSid, authToken, verifySid }], // add a local route later
+});
+
+// 1. start (same first step as Twilio Verify)
+const s = await v.start("+2547...", { appId: "myapp" });
+// s = { id, method: "sms_code", next: { type: "enter_code" } }
+
+// 2. check (same second step as Twilio Verify)
+const r = await v.check(s.id, { code: userTypedCode });
+// r = { verified: true, method: "sms_code", simEpochStatus: "unknown",
+//       hold: { active: true, until }, riskCaps: { level: "reduced", ... } }
+```
+
+**Migrating from Twilio Verify:** change the import and constructor, and replace `verifications.create` with `v.start` and `verificationChecks.create` with `v.check`. Keep the Twilio credentials; the library sends through them as one provider.
+
+## 4. What `start` returns
+
+```
+{ id, method, next, expiresAt, attemptsLeft }
+```
+
+- **`method`**: the proof the router chose: `reuse`, `carrier_silent`, `whatsapp_reverse`, `whatsapp_code`, `mo_sms`, `missed_call`, `flash_call`, `sms_code`.
+- **`next`** tells the client what to do, so the client never needs to know routing:
+  - `{ type: "none" }`: already verified (reuse);
+  - `{ type: "enter_code", length }`;
+  - `{ type: "open_link", url }`: a `wa.me` link or `sms:` link carrying the device-bound nonce;
+  - `{ type: "call_number", number }`;
+  - `{ type: "wait_silent" }`: silent or flash call on the client.
+- **Choice rule (defaults):** follow the ladder in `DESIGN.md` §3 for this market and device; never choose a typed SMS code while a non-relayable proof is available; if the pumping breaker trips on a prefix, switch that prefix to a reverse flow, **never refuse**.
+
+## 5. What `check` returns
+
+```
+{ verified, method, simEpochStatus, hold, riskCaps }
+```
+
+- **`verified`**: did this check prove possession? It can be `false` with `pending: true` if the user hasn't acted yet (reverse flows).
+- **`simEpochStatus`**: `unchanged` | `changed` | `unknown`. `unknown` means no lookup coverage; it is **not** "safe".
+- **`hold`**: `{ active, reason, reasons, until, clearedBy }`. Reasons, most severe first: `sim_changed`, `reuse_after_epoch`, `new_binding`, `device_unknown`, `weak_first_proof`. `clearedBy`: `existing_device` (only with the bound device's key), `wait`. Hold lengths: epoch reasons (`sim_changed`, `reuse_after_epoch`, `new_binding`) **72 h**; `device_unknown` and `weak_first_proof` **24 h**. Roaming is not a hold: it appears in `riskCaps.because`.
+- **`riskCaps`**: the F7 damage caps the app should apply now: `{ level: "normal" | "reduced" | "reversible_only", allowNewPayee: bool, allowCredentialChange: bool, dailyValue?, currency?, because: string[] }`. `reversible_only` during an epoch hold; `reduced` during a weak hold, when the SIM can't be checked (`sim_unchecked`, invariant 4) or when roaming (`roaming`).
+
+**The library decides nothing about the user; it reports.** The app enforces `hold` and `riskCaps` in its own logic, so an app can start by only logging them.
+
+## 6. Built-in defaults (no policy needed)
+
+| Default | Rule | Policy key |
+|---|---|---|
+| First-proof ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code last | `allowMethods` |
+| SIM-swap lookup | Run where a provider offers it. Cached 1 h for low-value signups only, never for new device or step-up. A lookup error means `unknown`, never `unchanged`. `"required"` makes a missing or failed lookup an error (`LOOKUP_UNAVAILABLE`) | `simSwapLookup`, `lookupCacheMinutes` |
+| Weak-proof hold | **24 h**, `reduced` caps: after an SMS or WhatsApp code, or after MO-SMS or missed call that no lookup confirms; one "reply NO" notice | `holdHours`, `notice` |
+| Epoch hold | **72 h**, `reversible_only` caps: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or is omitted against) the bound one. Only the bound device clears it early | `epochHoldHours` |
+| Device-unknown hold | **24 h**, `reduced` caps: a bound number re-verified when the binding has no device key | `holdHours` |
+| No downgrade | An account never gets a weaker proof than its strongest one (`DOWNGRADE_REFUSED`); a code is never accepted in place of a reverse or silent proof | `context.strongestFactor` |
+| No change over an unchecked path | Where the SIM can't be checked: `reduced` caps, no new payee, no credential change | — |
+| Roaming rule | A network change is a hold only within the home MCC, or when the lookup agrees; otherwise it only lowers the caps. Needs a lookup that returns `networkCode` | — |
+| Pumping budget | 200 SMS codes per prefix (`+` and 6 digits) per UTC day; a tripped prefix moves to a reverse flow, and never refuses while a reverse flow exists. Counts SMS codes only | `smsBudgetPerPrefixPerDay`, `prefixDigits` |
+| Limits | 10-minute expiry (a reverse proof that arrived in time has 5 more minutes to be checked); 5 checks; 5 starts per number per hour | `expiryMinutes`, `maxAttempts`, `maxStartsPerNumberPerHour` |
+| Signup-only | See §7 | — |
+
+Invalid policy values are rejected with `INVALID_CONFIG`. Hold durations (`holdHours`, `epochHoldHours`) must be greater than 0, so a hold cannot be switched off through policy.
+
+Override with `policy`:
+
+```ts
+policy: {
+  holdHours: 24,
+  epochHoldHours: 72,
+  simSwapLookup: "auto",               // "auto" | "off" | "required"
+  allowMethods: ["whatsapp_reverse", "mo_sms", "sms_code"],
+  caps: { reduced: { dailyValue: 50, currency: "USD" } },
+  smsBudgetPerPrefixPerDay: 200,
+}
+```
+
+## 7. Signup-only rule (never recovery)
+
+- `start` takes `context: { purpose: "signup" | "new_device" | "step_up" }`, default `"signup"`.
+- If `purpose: "recovery"` is passed, the library **throws `ContinuityError("RECOVERY_NOT_SUPPORTED")`** and does not send anything. Recovery stays with the app's policy.
+- For `new_device` on an existing account, a newer binding is reported as `hold.reason = "new_binding"` (R1), never as a silent approval.
+
+## 8. Providers
+
+Phase 1 adapters (v0 implements **fake/sandbox only**; real adapters are thin wrappers and come later):
+
+| Provider | Use |
+|---|---|
+| Twilio (Verify / SMS) | drop-in migration path; also international comparison |
+| Vonage (Verify v2) | WhatsApp-first fallback workflows |
+| Firebase PNV | carrier silent authentication where supported |
+| Telnyx, Africa's Talking | local-cost SMS routes; Africa's Talking SIM-swap insights |
+| WhatsApp (Cloud API) | reverse WhatsApp (inbound) and auth templates |
+
+Each provider implements the same small interface (`Provider` in `src/types.ts`): `methods` and `prefixes` (which proofs, in which countries), `cost`, `start(req)`, `check(req)`, `sendNotice?(phone, text)`, `lookupSimSwap?(number)`, `parseWebhook?(request)`. In sandbox, a plain config such as `{ name: "twilio", ... }` is simulated by a fake. The router orders them by cost and capability per market; it does not hard-code any vendor.
+
+## 9. Webhooks and events
+
+```ts
+v.on("hold.started",  (e) => { /* e.id, e.phone(hashed), e.reason, e.until */ });
+v.on("hold.cleared",  (e) => { /* by existing_device | wait | veto */ });
+v.on("veto.received", (e) => { /* user replied NO */ });
+v.on("breaker.tripped", (e) => { /* prefix moved to reverse flows */ });
+
+// in your HTTP route for provider callbacks
+const result = await v.webhook(req);
+```
+
+Numbers in events are **HMACs**, never plain numbers (the issuer stores only a keyed hash).
+
+## 10. Error model
+
+All errors are `ContinuityError` with a stable `code`, never a raw provider error:
+
+| Code | Meaning |
+|---|---|
+| `INVALID_PHONE` | not E.164 |
+| `NO_PROVIDER_FOR_ROUTE` | no configured provider can reach this number; **no silent SMS fallback** |
+| `EXPIRED` | verification too old (default 10 minutes) |
+| `TOO_MANY_ATTEMPTS` | 5 checks per verification by default |
+| `RATE_LIMITED` | more than 5 starts for one number in an hour; `retryAfter` given |
+| `BREAKER_OPEN` | SMS budget for the prefix is spent today and no reverse flow is configured |
+| `RECOVERY_NOT_SUPPORTED` | signup-only rule (§7) |
+| `INVALID_CONFIG` | live mode without `hmacKey`, a persistent store or real providers; a sandbox-only provider in live mode; unknown provider name; invalid policy value |
+| `LOOKUP_UNAVAILABLE` | `policy.simSwapLookup` is `"required"` and no lookup can answer (or it failed); nothing is finalised, and the app can retry |
+| `DOWNGRADE_REFUSED` | the account holds a stronger factor than any phone proof available here |
+| `PROOF_MISMATCH` | a code for a non-code method, or a reverse flow checked from another device |
+| `NOT_FOUND` | unknown or purged verification id |
+| `PROVIDER_ERROR` | provider failed; `provider` and a safe message, no secrets |
+
+Failures **never** fall back to a weaker method silently (no-downgrade).
+
+## 11. Test and sandbox mode
+
+- **Default mode is `sandbox`**; live mode must be asked for with `mode: "live"` (it is never inferred from the provider list, so a config typo can't flip production). Nothing is sent, nothing is charged.
+- **Fake providers** ship with the library: `fakeSms`, `fakeWhatsApp`, `fakeSilent`, `fakeMoSms`, `fakeLookup`.
+- **Magic test numbers**, **sandbox only** (ordinary numbers in live mode): `+254700000001` verified instantly (silent); `...002` needs a code `000000` (24 h hold); `...003` reports `simEpochStatus: "changed"` and starts a **72 h** hold; `...004` trips the pumping breaker; `...005` takes the SMS-code path and replies NO (veto). These sit in a real Kenyan mobile range, which is harmless only because live mode ignores them.
+- **Clock control:** `testClock.advance("24h")` for hold tests. All time-based behaviour (holds, expiry, cache) uses one injected clock.
+- **No real provider credentials and no live sends** in tests or CI.
+
+## 12. Client snippets (illustrative)
+
+**Android (Kotlin)**
+```kotlin
+val s = api.start(phone)
+when (s.next.type) {
+  "enter_code"       -> showCodeBox()
+  "open_link"        -> openUrl(s.next.url)      // WhatsApp or SMS app
+  "call_number"      -> dial(s.next.number)
+  "wait_silent"      -> waitForSilentResult()
+}
+val r = api.check(s.id, code)
+if (r.hold.active) showHoldNotice(r.hold.until)
+```
+
+**iOS (Swift)**
+```swift
+let s = try await api.start(phone: phone)
+switch s.next.type { case "open_link": open(s.next.url); case "enter_code": showCode(); default: break }
+let r = try await api.check(id: s.id, code: code)
+```
+
+**Web**
+```js
+const s = await fetch("/verify/start", { method: "POST", body: JSON.stringify({ phone }) }).then(r => r.json());
+if (s.next.type === "open_link") window.open(s.next.url, "_blank");
+```
+The browser never holds provider credentials; your server calls the library.
+
+## 13. Phase 2: PhonePass (later, same object)
+
+```ts
+// client
+const token = await v.present({ appId: "myapp" });      // platform wallet, origin-asserting API only
+
+// server
+const p = await v.verifyPresentation(token);            // local check: signature, key binding, status; no SMS, ~$0
+// p = { verified, pairwiseId, method, simEpochStatus, boundSince, hold, riskCaps }
+```
+
+Rules it must keep: R1 `bound_since` mandatory (a newer binding is a new device on an existing account, so PhonePass is signup-only); R5 presentation only through origin-asserting platform APIs; freshness by `exp`; iOS falls back to the router until a phone-possession docType is approved.
+
+## 14. Packaging and licence
+
+- Package: **`@promisechain/continuity`** (Node 20+). `continuity` is taken on npm by an unrelated package, so the scoped name is used. **Not yet on npm**; `"private": true` stays in `package.json` until the package is published.
+- Licence: **Apache-2.0** for the code; documentation and the specification are CC BY 4.0 (see `LICENSES.md`).
+- Zero runtime dependencies.
+
+## 15. Bindings, device keys and holds (as built in v0)
+
+**A binding** records, per `appId` and number: when it was bound, the last proof's strength, the account, the device key (if the app gave one) and the network code. A binding is written **only when no hold is active**; otherwise it waits and is applied when the hold clears (or dropped on a veto). This stops re-verifying from laundering a hold. A verification that brings no device key never erases a bound key.
+
+**`appId` is a server constant**, never taken from the request. Bindings, holds and no-downgrade floors are per `appId`.
+
+Once a number is bound in an app:
+
+| Case | Reason | Hold | Caps |
+|---|---|---|---|
+| Same device key as the binding | none | none | per SIM status |
+| Different key, or the binding has a key and this verification omits it | `new_binding` | 72 h | `reversible_only` |
+| Another account | `new_binding` | 72 h | `reversible_only` |
+| The binding has no key (the app never passed one) | `device_unknown` | 24 h | `reduced` |
+| A SIM change (any of the above) | `sim_changed` (or `reuse_after_epoch`) added | 72 h | `reversible_only` |
+
+Other hold facts:
+- **Weak first proof** (SMS or WhatsApp code; MO-SMS or missed call that no lookup confirms; reverse WhatsApp on a value-bearing signup that no lookup confirms): `weak_first_proof`, 24 h, `reduced`.
+- **Clearing early:** `check(id, { existingDeviceApproved: true, deviceKeyHash })` clears a hold only when `deviceKeyHash` is the key of the device bound **before** this verification. A fresh signup has no existing device, so `clearedBy` is `["wait"]`.
+- **Veto:** a "NO" reply to the notice vetoes a hold. The veto is accepted until `holdUntil`, so it also works during a 72 h hold.
+- **Expiry:** a verification expires 10 minutes after `start`. A reverse proof that arrived in time can still be checked for 5 more minutes. Expired and failed records are purged with their sealed number.
+
+**Limit, stated plainly:** `deviceKeyHash` is supplied by the app's server. The library compares it but cannot verify the device's signature. A client SDK or attestation check is v1.
+
+## 16. Scope of v0 and the v1 backlog
+
+v0 is **feature-complete for sandbox scope**: `start`, `check`, `on`, `webhook`, the router with the default ladder, fake providers, magic numbers, in-memory store, injected clock, and the built-in defaults, each with tests.
+
+Out of scope for v0, planned for v1:
+1. Client SDK plus attestation (verify a WebAuthn or App Attest assertion inside `check`).
+2. A wider roaming / home-MCC table.
+3. A Python SDK with the same method names.
+4. Real provider adapters (Twilio, Vonage, Firebase, Telnyx, Africa's Talking, WhatsApp) behind live mode.

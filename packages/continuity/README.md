@@ -1,0 +1,102 @@
+# @promisechain/continuity (v0, sandbox only)
+
+Phone verification with **SMS as the last resort** and the security holds on by default: SIM-change holds, damage caps, no-downgrade, a pumping breaker and the roaming rule. Two calls, the same shape as Twilio Verify. Behaviour follows the design spec [`docs/DESIGN.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/DESIGN.md) and the API doc [`docs/LIBRARY_API.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
+
+**Status:** pre-release, **sandbox only; not yet on npm**, Apache-2.0. v0 runs in sandbox only: fake providers, nothing is sent and nothing is charged. Real provider adapters, PhonePass and recovery are out of scope.
+
+## Install
+
+The package is **not on npm yet**. npm also cannot install a package that lives in a repo subfolder, so for now install it from a clone:
+
+```
+git clone https://github.com/promisechain2025/continuity-verify.git
+cd continuity-verify/packages/continuity
+npm ci
+npm run build
+npm pack            # creates promisechain-continuity-0.1.0.tgz
+```
+
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.0.tgz`.
+
+## Quickstart (14 lines)
+
+```ts
+import { Continuity } from "@promisechain/continuity";
+
+const v = new Continuity({
+  providers: [{ name: "twilio", accountSid, authToken, verifySid }], // simulated in sandbox
+});
+
+// 1. start: picks the best proof for this number and device
+const s = await v.start("+254712345678", { appId: "myapp" });
+// s = { id, method: "whatsapp_reverse" | "sms_code" | ..., next: { type: "open_link", url } | { type: "enter_code", length: 6 } | ... }
+
+// 2. check: a code, or nothing for reverse and silent flows (poll until pending is false)
+const r = await v.check(s.id, s.next.type === "enter_code" ? { code: userTypedCode } : {});
+// r = { verified, simEpochStatus, hold: { active, reason, until }, riskCaps: { level, allowNewPayee, allowCredentialChange } }
+```
+
+**Your app enforces `hold` and `riskCaps`.** The library reports; it decides nothing about the user. You can start by only logging them.
+
+## The whole API
+
+| Call | Use |
+|---|---|
+| `new Continuity({ providers?, policy?, store?, mode?, clock?, hmacKey? })` | Sandbox by default. Live mode needs `mode: "live"`, an `hmacKey` of 32+ bytes, a shared `store` that declares `persistent: true` (`MemoryStore` is refused) and real `Provider` implementations |
+| `v.start(phone, { appId?, context?, device?, exclude? })` | `context`: `{ purpose: "signup" \| "new_device" \| "step_up", accountId?, strongestFactor?, valueBearing? }`. `purpose: "recovery"` throws `RECOVERY_NOT_SUPPORTED` and sends nothing |
+| `v.check(id, { code?, token?, deviceKeyHash?, existingDeviceApproved? })` | Confirms the proof. Called again later, it reports whether a hold has ended: after the wait, or at once with `existingDeviceApproved` **plus the `deviceKeyHash` of the device bound before** (any other key is ignored) |
+| `v.on(event, handler)` | `hold.started`, `hold.cleared`, `veto.received`, `breaker.tripped`. Numbers are HMACs, never plain |
+| `v.webhook({ provider, headers, body })` | Inbound WhatsApp, MO-SMS, missed call or a "NO" reply |
+
+## What your server must get right
+
+- **Pass a verified device key: strongly recommended.** `device.keyHash` / `deviceKeyHash` must come from a device key whose signature your server verified; the library compares them but can't check them. Without keys, every re-verification of a bound number gets a 24 h `device_unknown` hold with `reduced` caps. That is a nudge, not a substitute: it can't tell the owner's phone from an attacker's. Once a number is bound with a key, a verification that omits it is treated as a new device (72 h).
+- **`appId` is a server constant**, never taken from the request. Bindings, holds and no-downgrade floors are per `appId`; one app with several surfaces (app, web) should use one `appId`. Freshness across apps is the cross-issuer binding registry (see `DESIGN.md`, "Cross-issuer binding registry"), not this library.
+- **Roaming and port detection need a lookup that returns `networkCode`.** Without one, a network change is invisible; the SIM status is then `unknown` and caps stay `reduced`.
+
+## Defaults
+
+| Rule | Default |
+|---|---|
+| Ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code |
+| Weak-proof hold | 24 h after an SMS or WhatsApp code, or after MO-SMS / missed call that no lookup confirms; one "reply NO" notice |
+| Epoch hold | 72 h, `reversible_only`: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or omits) the bound one (R1); only the bound device clears it early |
+| Device-unknown hold | 24 h, `reduced`: a bound number re-verified when the binding has no device key (the app never passed one) |
+| Damage caps | `reversible_only` during an epoch hold; `reduced` during a weak hold, or when the SIM can't be checked; `normal` otherwise |
+| No-downgrade | An account never gets a weaker proof than its strongest one (`DOWNGRADE_REFUSED`); a code is never accepted in place of a reverse or silent proof |
+| Pumping breaker | 200 SMS per prefix (`+` and 6 digits) per day, then that prefix moves to reverse flows; never refuses while a reverse flow exists |
+| Roaming rule | A network change is a hold only within the home MCC, or when the lookup agrees; otherwise it only lowers caps |
+| Lookups | Cached 1 h for low-value signups only; a lookup error means `unknown`, never `unchanged` |
+| Limits | 10-minute expiry (a reverse proof that arrived in time has 5 more minutes to be checked), 5 checks, 5 starts per number per hour; the sealed number is purged at expiry, failure or the final check |
+
+## Sandbox
+
+- Default providers: `fakeSilent` (+1, +44 only), `fakeWhatsApp`, `fakeMoSms`, `fakeSms`, `fakeLookup`. Codes are always `000000`.
+- `v.sandbox.complete(id)` acts as the user in a reverse flow.
+- `createTestClock()` with `clock.advance("24h")` for hold tests.
+- Magic numbers (sandbox only; ordinary numbers in live mode):
+
+| Number | Behaviour |
+|---|---|
+| `+254700000001` | silent auth succeeds at start |
+| `+254700000002` | SMS code only; code `000000`; 24 h weak-proof hold |
+| `+254700000003` | lookup reports a SIM change 1 h ago; 72 h hold |
+| `+254700000004` | pumping breaker open for this route |
+| `+254700000005` | SMS code; the user replies NO; vetoed |
+
+## Errors
+
+All errors are `ContinuityError` with a stable `code`: `INVALID_PHONE`, `INVALID_CONFIG`, `NO_PROVIDER_FOR_ROUTE`, `DOWNGRADE_REFUSED`, `NOT_FOUND`, `EXPIRED`, `TOO_MANY_ATTEMPTS`, `PROOF_MISMATCH`, `RATE_LIMITED` (with `retryAfter`), `BREAKER_OPEN`, `RECOVERY_NOT_SUPPORTED`, `PROVIDER_ERROR`. No failure falls back to a weaker method.
+
+## Errors added in 0.1.0
+
+`LOOKUP_UNAVAILABLE`: `policy.simSwapLookup` is `"required"` and no lookup can answer or the lookup failed. Nothing is finalised; the app can retry the check.
+
+## Develop
+
+```
+npm install
+npm test           # vitest
+npm run typecheck
+npm run build
+```
