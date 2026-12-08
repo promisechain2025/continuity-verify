@@ -35,17 +35,25 @@ git clone https://github.com/promisechain2025/continuity-verify.git
 cd continuity-verify/packages/continuity
 npm ci
 npm run build
-npm pack            # creates promisechain-continuity-0.1.0.tgz
+npm pack            # creates promisechain-continuity-0.1.1.tgz
 ```
 
-Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.0.tgz`. For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.1.tgz`. For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
 
 </details>
 
-## Quickstart (14 lines)
+## Quickstart
 
 ```ts
 import { Continuity } from "@promisechain/continuity";
+
+// Placeholders. In sandbox a named provider config like this one is simulated, so these values are not used.
+const accountSid = "AC_placeholder";
+const authToken = "placeholder";
+const verifySid = "VA_placeholder";
+
+// The code the user typed. In sandbox every code is "000000".
+const userTypedCode = "000000";
 
 const v = new Continuity({
   providers: [{ name: "twilio", accountSid, authToken, verifySid }], // simulated in sandbox

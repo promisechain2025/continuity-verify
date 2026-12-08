@@ -294,7 +294,7 @@ describe("africastalking: callbacks", () => {
     await a.parseCallback({ provider: "africastalking", url: hookUrl, body: { id: "ATXid_9", status: "Success", phoneNumber: KE } });
     expect(a.deliveryStatus("ATXid_9")?.state).toBe("delivered");
     expect(seen).toEqual(["Failed", "Success"]);
-    expect(await a.parseWebhook!({ provider: "africastalking", url: hookUrl, body: { id: "x", status: "Success" } } as never)).toBeNull();
+    expect(await a.parseWebhook!({ provider: "africastalking", url: hookUrl, body: { id: "x", status: "Success" } })).toBeNull();
   });
 
   it("treats an active inbound voice call as a missed call, and ignores final and outbound events", async () => {
@@ -380,7 +380,7 @@ describe("africastalking through the router", () => {
     expect(r.verified).toBe(true);
     expect(m.calls).toHaveLength(2);
     expect(m.calls[1]!.body.get("message")).toContain("Reply NO");
-    const w = await v.webhook({ provider: "africastalking", url: hookUrl, body: { from: KE, text: "NO", to: "20880" } } as never);
+    const w = await v.webhook({ provider: "africastalking", url: hookUrl, body: { from: KE, text: "NO", to: "20880" } });
     expect(w).toMatchObject({ handled: true, event: "veto" });
     expect((await v.check(s.id)).vetoed).toBe(true);
   });
@@ -393,9 +393,9 @@ describe("africastalking through the router", () => {
     expect(s.next).toMatchObject({ type: "open_link" });
     const nonce = s.next.type === "open_link" ? decodeURIComponent(s.next.url.split("body=")[1]!).replace("Verify ", "") : "";
     expect(s.next.type === "open_link" && s.next.url.startsWith("sms:20880")).toBe(true);
-    const bad = await v.webhook({ provider: "africastalking", url: hookUrl, body: { from: "+254712345679", text: `Verify ${nonce}`, to: "20880" } } as never);
+    const bad = await v.webhook({ provider: "africastalking", url: hookUrl, body: { from: "+254712345679", text: `Verify ${nonce}`, to: "20880" } });
     expect(bad).toMatchObject({ handled: false, reason: "sender_mismatch" });
-    const ok = await v.webhook({ provider: "africastalking", url: hookUrl, body: `from=%2B254712345678&text=Verify+${nonce}&to=20880` } as never);
+    const ok = await v.webhook({ provider: "africastalking", url: hookUrl, body: `from=%2B254712345678&text=Verify+${nonce}&to=20880` });
     expect(ok).toMatchObject({ handled: true, event: "proof" });
     const r = await v.check(s.id);
     expect(r.verified).toBe(true);
@@ -415,7 +415,7 @@ describe("africastalking through the router", () => {
       provider: "africastalking",
       url: hookUrl,
       body: "isActive=1&sessionId=ATVId_1&direction=Inbound&callerNumber=%2B254712345678&destinationNumber=%2B254711082300",
-    } as never);
+    });
     expect(w).toMatchObject({ handled: true, event: "proof" });
     expect((await v.check(s.id)).verified).toBe(true);
   });
@@ -425,7 +425,7 @@ describe("africastalking through the router", () => {
     const s = await v.start(KE, { device: { platform: "feature_phone" } });
     const nonce = s.next.type === "open_link" ? decodeURIComponent(s.next.url.split("body=")[1]!).replace("Verify ", "") : "";
     await expect(
-      v.webhook({ provider: "africastalking", url: "https://x.test/h/forged", body: { from: KE, text: `Verify ${nonce}` } } as never),
+      v.webhook({ provider: "africastalking", url: "https://x.test/h/forged", body: { from: KE, text: `Verify ${nonce}` } }),
     ).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
     expect((await v.check(s.id)).verified).toBe(false);
   });

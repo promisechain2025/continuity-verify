@@ -181,6 +181,13 @@ export interface WebhookRequest {
   provider: string;
   headers?: Record<string, string | undefined>;
   body: unknown;
+  /**
+   * Full URL the provider called, including any secret path segment or query token.
+   * Used by adapters that authenticate callbacks with a URL token (Africa's Talking `url_token` mode).
+   */
+  url?: string;
+  /** Peer IP of the connection, from the socket. Used by adapters with an IP allowlist. */
+  remoteIp?: string;
 }
 
 /** The provider interface. Real adapters (Twilio, Africa's Talking, ...) implement this later. */

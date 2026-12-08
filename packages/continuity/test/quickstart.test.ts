@@ -1,14 +1,23 @@
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { Continuity, SANDBOX_CODE } from "../src/index.js";
 
-it("the README quickstart runs as written", async () => {
-  const accountSid = "AC_test", authToken = "x", verifySid = "VA_test", userTypedCode = SANDBOX_CODE;
-  const v = new Continuity({
-    providers: [{ name: "twilio", accountSid, authToken, verifySid }],
-  });
-  const s = await v.start("+254712345678", { appId: "myapp" });
-  expect(s.method).toBe("whatsapp_code"); // Twilio alone: WhatsApp template before SMS
-  const r = await v.check(s.id, s.next.type === "enter_code" ? { code: userTypedCode } : {});
-  expect(r.verified).toBe(true);
-  expect(r.hold).toMatchObject({ active: true, reason: "weak_first_proof" });
+const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+function quickstart(mdPath: string): string {
+  const md = readFileSync(mdPath, "utf8");
+  return [...md.matchAll(/```ts\n(.*?)```/gs)][0]![1]!;
+}
+
+// The full type-check and run of the literal README quickstart is in readme-snippets.test.ts.
+it("both README quickstarts are copy-paste runnable: placeholders and userTypedCode are defined", () => {
+  for (const p of [join(pkgDir, "README.md"), join(pkgDir, "../../README.md")]) {
+    const q = quickstart(p);
+    expect(q).toContain('import { Continuity } from "@promisechain/continuity";');
+    expect(q).toMatch(/const accountSid = "/);
+    expect(q).toMatch(/const authToken = "/);
+    expect(q).toMatch(/const verifySid = "/);
+    expect(q).toContain('const userTypedCode = "000000"');
+  }
 });

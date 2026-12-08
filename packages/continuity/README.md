@@ -20,17 +20,25 @@ git clone https://github.com/promisechain2025/continuity-verify.git
 cd continuity-verify/packages/continuity
 npm ci
 npm run build
-npm pack            # creates promisechain-continuity-0.1.0.tgz
+npm pack            # creates promisechain-continuity-0.1.1.tgz
 ```
 
-Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.0.tgz`.
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.1.tgz`.
 
 </details>
 
-## Quickstart (14 lines)
+## Quickstart
 
 ```ts
 import { Continuity } from "@promisechain/continuity";
+
+// Placeholders. In sandbox a named provider config like this one is simulated, so these values are not used.
+const accountSid = "AC_placeholder";
+const authToken = "placeholder";
+const verifySid = "VA_placeholder";
+
+// The code the user typed. In sandbox every code is "000000".
+const userTypedCode = "000000";
 
 const v = new Continuity({
   providers: [{ name: "twilio", accountSid, authToken, verifySid }], // simulated in sandbox
@@ -114,7 +122,7 @@ app.post("/hooks/at/:token", async (req, res) => {
 });
 ```
 
-Covers SMS codes (generated and checked by the adapter), the "reply NO" notice, incoming SMS for reverse MO-SMS and NO replies, inbound voice callbacks for missed calls, and delivery reports (reported, not a proof). Not covered: AT SIM-swap lookup, WhatsApp, USSD. AT does not sign callbacks, so `webhookAuth` (a `url_token` made with `generateWebhookToken()`, or an IP allowlist) is required. Retry caveat: after a timeout or lost response, a retry sends the same code again, so the user may get two identical SMS. Details: [`docs/LIBRARY_API.md` §8a](../../docs/LIBRARY_API.md).
+Covers SMS codes (generated and checked by the adapter), the "reply NO" notice, incoming SMS for reverse MO-SMS and NO replies, inbound voice callbacks for missed calls, and delivery reports (reported, not a proof). Not covered: AT SIM-swap lookup, WhatsApp, USSD. AT does not sign callbacks, so `webhookAuth` (a `url_token` made with `generateWebhookToken()`, or an IP allowlist) is required. Retry caveat: after a timeout or lost response, a retry sends the same code again, so the user may get two identical SMS. Details: [`docs/LIBRARY_API.md` §8a](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
 ## Errors
 

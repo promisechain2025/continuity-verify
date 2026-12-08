@@ -1,8 +1,16 @@
 {
   "name": "@promisechain/continuity",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SMS-last phone verification router with SIM-swap holds, damage caps and no-downgrade on by default (pre-release: sandbox only).",
   "license": "Apache-2.0",
+  "keywords": [
+    "otp",
+    "phone-verification",
+    "sms",
+    "africastalking",
+    "twilio-verify",
+    "pre-release"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/promisechain2025/continuity-verify.git",
