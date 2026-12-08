@@ -1,9 +1,20 @@
 {
   "name": "@promisechain/continuity",
   "version": "0.1.0",
-  "private": true,
   "description": "SMS-last phone verification router with SIM-swap holds, damage caps and no-downgrade on by default (pre-release: sandbox only).",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/promisechain2025/continuity-verify.git",
+    "directory": "packages/continuity"
+  },
+  "homepage": "https://github.com/promisechain2025/continuity-verify/tree/main/packages/continuity#readme",
+  "bugs": {
+    "url": "https://github.com/promisechain2025/continuity-verify/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

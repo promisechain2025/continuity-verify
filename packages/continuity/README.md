@@ -2,11 +2,18 @@
 
 Phone verification with **SMS as the last resort** and the security holds on by default: SIM-change holds, damage caps, no-downgrade, a pumping breaker and the roaming rule. Two calls, the same shape as Twilio Verify. Behaviour follows the design spec [`docs/DESIGN.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/DESIGN.md) and the API doc [`docs/LIBRARY_API.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
-**Status:** pre-release, **sandbox only; not yet on npm**, Apache-2.0. v0 runs in sandbox only: fake providers, nothing is sent and nothing is charged. The first real provider adapter (Africa's Talking) is included but has only been tested against mocked responses; PhonePass and recovery are out of scope.
+**Status:** pre-release, **sandbox only**, Apache-2.0. Available on npm: [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity). v0 runs in sandbox only: fake providers, nothing is sent and nothing is charged. The first real provider adapter (Africa's Talking) is included but has only been tested against mocked responses; PhonePass and recovery are out of scope.
 
 ## Install
 
-The package is **not on npm yet**. npm also cannot install a package that lives in a repo subfolder, so for now install it from a clone:
+```
+npm install @promisechain/continuity
+```
+
+Requires Node 20 or newer.
+
+<details>
+<summary>Build from source</summary>
 
 ```
 git clone https://github.com/promisechain2025/continuity-verify.git
@@ -17,6 +24,8 @@ npm pack            # creates promisechain-continuity-0.1.0.tgz
 ```
 
 Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.0.tgz`.
+
+</details>
 
 ## Quickstart (14 lines)
 

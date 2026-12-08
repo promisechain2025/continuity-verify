@@ -294,7 +294,7 @@ Rules it must keep: R1 `bound_since` mandatory (a newer binding is a new device 
 
 ## 14. Packaging and licence
 
-- Package: **`@promisechain/continuity`** (Node 20+). `continuity` is taken on npm by an unrelated package, so the scoped name is used. **Not yet on npm**; `"private": true` stays in `package.json` until the package is published.
+- Package: **`@promisechain/continuity`** (Node 20+). `continuity` is taken on npm by an unrelated package, so the scoped name is used. Published on npm as v0.1.0.
 - Licence: **Apache-2.0** for the code; documentation and the specification are CC BY 4.0 (see `LICENSES.md`).
 - Zero runtime dependencies.
 

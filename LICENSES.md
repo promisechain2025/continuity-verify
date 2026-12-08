@@ -13,4 +13,4 @@ For the specification we **plan** to add a patent non-assert, such as the Open W
 
 ## Status
 
-Pre-release, sandbox only; the package is not yet on npm.
+Pre-release, sandbox only; published on npm as `@promisechain/continuity`.

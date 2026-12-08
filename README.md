@@ -2,7 +2,7 @@
 
 **Phone verification with SMS as the last resort, and the security holds on by default.**
 
-**Status: pre-release, sandbox only; not yet on npm.**
+**Status: pre-release, sandbox only. Published on npm as [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity).**
 
 ## What it is
 
@@ -21,7 +21,14 @@ SMS codes are phished and relayed, intercepted, redirected by SIM swaps, and abu
 
 ## Install
 
-The package is **not on npm yet**. npm also cannot install a package that lives in a repo subfolder, so for now install it from a clone:
+```
+npm install @promisechain/continuity
+```
+
+Requires Node 20 or newer.
+
+<details>
+<summary>Build from source</summary>
 
 ```
 git clone https://github.com/promisechain2025/continuity-verify.git
@@ -31,13 +38,9 @@ npm run build
 npm pack            # creates promisechain-continuity-0.1.0.tgz
 ```
 
-Then, in your app:
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.0.tgz`. For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
 
-```
-npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.0.tgz
-```
-
-For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
+</details>
 
 ## Quickstart (14 lines)
 

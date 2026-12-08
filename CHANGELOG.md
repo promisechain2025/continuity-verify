@@ -17,11 +17,12 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ### Changed
 - The router now passes a `ContinuityError` thrown by a provider (for example `INVALID_PHONE` or `RATE_LIMITED`) through with its own code, instead of turning every provider failure into `PROVIDER_ERROR`.
+- Published `@promisechain/continuity` v0.1.0 on npm (2026-12-08). Install with `npm install @promisechain/continuity`. Removed `"private": true` and added `repository`, `homepage`, `bugs` and `publishConfig.access: "public"` to `package.json`.
 
 ### Not included
 - AT SIM-swap lookup (the synchronous Insights answer has no last-swap date).
 
-## [0.1.0] - 2026-12-07 (pre-release, sandbox only, unpublished)
+## [0.1.0] - 2026-12-07 (pre-release, sandbox only)
 
 ### Added
 - `Continuity` with `start`, `check`, `on`, `webhook` and sandbox helpers.
