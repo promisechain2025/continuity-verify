@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,11 +20,13 @@ const quickstarts = {
 };
 const atSnippet = tsBlocks(join(pkgDir, "README.md")).find((b) => b.includes("africastalking("))!;
 
-/** Temp project whose node_modules/@promisechain/continuity is this package, so snippets resolve the published name. */
+/**
+ * Temp project whose tsconfig maps the published name "@promisechain/continuity" to this package's
+ * TypeScript sources, so snippets type-check even when dist/ is not built yet (CI tests before build).
+ */
 function makeProject(): string {
   const dir = mkdtempSync(join(tmpdir(), "continuity-readme-"));
-  execFileSync("mkdir", ["-p", join(dir, "node_modules", "@promisechain")]);
-  symlinkSync(pkgDir, join(dir, "node_modules", "@promisechain", "continuity"), "dir");
+  execFileSync("mkdir", ["-p", join(dir, "node_modules")]);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "readme-snippets", private: true, type: "module" }));
   writeFileSync(
     join(dir, "tsconfig.json"),
@@ -38,6 +40,7 @@ function makeProject(): string {
         skipLibCheck: true,
         types: ["node"],
         typeRoots: [join(pkgDir, "node_modules", "@types")],
+        paths: { "@promisechain/continuity": [join(pkgDir, "src", "index.ts")] },
       },
       include: ["*.ts"],
     }),
@@ -75,10 +78,9 @@ describe("README snippets", () => {
         // Run the literal snippet unchanged; capture the variables it declares.
         const probe = "\n;(globalThis as any).__quickstart = { s, r };\n";
         writeFileSync(join(dir, "quickstart-probe.ts"), snippet + probe);
-        execFileSync(process.execPath, [tsc, "-p", join(dir, "tsconfig.json"), "--noEmit", "false", "--outDir", join(dir, "out")], {
-          encoding: "utf8",
-        });
-        await import(pathToFileURL(join(dir, "out", "quickstart-probe.js")).href);
+        // Vitest (Vite) transforms the probe file and resolves "@promisechain/continuity" via the alias
+        // in vitest.config.ts, so this runs without a prior build.
+        await import(pathToFileURL(join(dir, "quickstart-probe.ts")).href);
         const { s, r } = (globalThis as any).__quickstart;
         expect(s.method).toBe("whatsapp_code");
         expect(s.next).toMatchObject({ type: "enter_code" });
