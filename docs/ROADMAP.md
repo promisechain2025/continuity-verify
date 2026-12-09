@@ -41,7 +41,7 @@ This roadmap starts from a plain question: **would we use this library ourselves
 |---|---|---|---|---|
 | S1 | G9 | Atomic attempt claim in `check`; then a claim on `finalize` | Claude | PR #10; follow-up proposed |
 | T1 | G5 | npm trusted publishing (OIDC) | Maintainer (npm side), Claude (workflow) | proposed, deadline-driven |
-| H1 | G5, G6 | 0.3.2 hardening: R4, the `package.json` export, the "reply NO" veto covering every held claim (the `prov:` TTL is dropped, see R2) | Grok (all of it), Claude (review) | proposed |
+| H1 | G5, G6 | 0.3.3 hardening: R4, the `package.json` export, the "reply NO" veto covering every held claim (the `prov:` TTL is dropped, see R2) | Grok (all of it), Claude (review) | proposed |
 | R5 | G1 | Live test of each built-in adapter, recorded in the docs | Maintainer (accounts), Claude (runs and fixes) | Twilio done |
 | R1 | G4 | Store adapters for Redis and Postgres, and a store conformance kit | Claude | PR #9 |
 | R2 | G6 | Commit a held claim at `holdUntil` without a second `check` (redesigned below) | Claude (design), Grok (review) | proposed |
@@ -64,7 +64,7 @@ This roadmap starts from a plain question: **would we use this library ourselves
   3. Then set "Require two-factor authentication and disallow tokens" and revoke the old token.
 - Done when: one release is published from the workflow with provenance, and the token is revoked.
 
-### H1. 0.3.2 hardening
+### H1. 0.3.3 hardening (after #10 ships as 0.3.2)
 - **R4, breaker counts ambiguous sends (G7):**
   - An `sms_code` start that fails after the message may have gone out still increments the prefix counter. A final error (bad number, bad credentials) and a provable not-sent stay uncounted.
   - An error the adapter did not label, including one from a custom provider, defaults to "may have been sent".
