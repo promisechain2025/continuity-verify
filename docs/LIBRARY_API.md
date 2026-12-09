@@ -93,7 +93,9 @@ const r = await v.check(s.id, { code: userTypedCode });
 | Limits | 10-minute expiry (a reverse proof that arrived in time has 5 more minutes to be checked); 5 checks; 5 starts per number per hour | `expiryMinutes`, `maxAttempts`, `maxStartsPerNumberPerHour` |
 | Signup-only | See §7 | — |
 
-Invalid policy values are rejected with `INVALID_CONFIG`. Hold durations (`holdHours`, `epochHoldHours`) must be greater than 0, so a hold cannot be switched off through policy.
+Invalid policy values are rejected with `INVALID_CONFIG`. Hold durations (`holdHours`, `epochHoldHours`) must be greater than 0, so a hold cannot be switched off through policy, and at most 2,160 (90 days). Other upper bounds: `expiryMinutes` 1,440, `reuseMaxAgeDays` 365, `simChangeWindowHours` 8,760, `lookupCacheMinutes` 10,080, `maxAttempts` 100, `maxStartsPerNumberPerHour` 10,000, `codeLength` 12.
+
+**Re-check after the hold.** A held binding commits when `check(id)` is called after the hold ends, and records live for the longest hold plus 24 h. Call `check(id)` again within that time (for example from a job keyed on `hold.started`'s `until`), or the binding never commits and the next verification of the number starts afresh.
 
 Override with `policy`:
 

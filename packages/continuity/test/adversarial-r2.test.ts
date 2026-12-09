@@ -531,3 +531,38 @@ describe("Africa's Talking in live mode", () => {
     ).toThrow(/insecure_none/);
   });
 });
+
+describe("policy upper bounds", () => {
+  it.each([
+    ["holdHours", 1e10],
+    ["epochHoldHours", 24 * 91],
+    ["expiryMinutes", 1e12],
+    ["reuseMaxAgeDays", 366],
+    ["codeLength", 13],
+  ])("%s = %s is refused before anything is sent", (k, val) => {
+    expect(() => new Continuity({ policy: { [k]: val } })).toThrow(/must be at most/);
+  });
+  it("the defaults and the documented maxima are accepted", () => {
+    expect(() => new Continuity({ policy: { holdHours: 24 * 90, epochHoldHours: 24 * 90, expiryMinutes: 1440 } })).not.toThrow();
+  });
+});
+
+describe("no sealed number is left behind", () => {
+  it("a stale in-flight write after the record is final doesn't keep the sealed number", async () => {
+    let releaseWrong!: (b: { ok: boolean }) => void;
+    const sms = fakeSms();
+    const realCheck = sms.check!;
+    sms.check = async (req) => (req.code === "111111" ? new Promise((r) => (releaseWrong = r)) : realCheck(req));
+    const clock = createTestClock();
+    const store = new MemoryStore(clock);
+    const v = new Continuity({ mode: "sandbox", clock, store, providers: [sms, fakeLookup()] });
+    const s = await v.start(KE, { appId: "app" });
+    const wrong = v.check(s.id, { code: "111111" });
+    await tick();
+    expect((await v.check(s.id, { code: "000000" })).verified).toBe(true);
+    releaseWrong({ ok: false });
+    await wrong;
+    expect(await store.get(`ver:${s.id}`)).toBeUndefined();
+    expect(store.dump()).not.toContain("phoneSealed");
+  });
+});

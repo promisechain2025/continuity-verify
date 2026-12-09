@@ -1184,6 +1184,9 @@ export class Continuity {
     const inFlight = rec.status === "pending" || rec.status === "proved";
     if (inFlight) {
       await this.store.set(`ver:${rec.id}`, rec, this.inFlightTtl(rec, this.clock.now()));
+      // A stale in-flight write that lands after the terminal one must not leave the sealed
+      // number behind: drop the in-flight copy again.
+      if (await this.store.get(`end:${rec.id}`)) await this.store.del(`ver:${rec.id}`);
     } else {
       await this.store.set(`end:${rec.id}`, rec, this.ttl());
       await this.store.del(`ver:${rec.id}`);

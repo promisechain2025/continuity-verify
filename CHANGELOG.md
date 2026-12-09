@@ -19,6 +19,8 @@ Planned as **0.4.0**: it changes behaviour that callers can see, so it is not a 
 - **Africa's Talking:** `sandbox: true` is `sandboxOnly` (refused in live mode), and `webhookAuth: { mode: "insecure_none" }` is refused unless `sandbox: true`.
 - **Notices name the app only if `appId` is a plain short name** (letters, digits, space, `.`, `_`, `-`, up to 32 characters), and say "sign up" or "verify your number" by purpose.
 - **Missed-call `RATE_LIMITED` `retryAfter`** is now the length of the lock (expiry plus grace), not the expiry alone.
+- **Policy upper bounds.** `holdHours` and `epochHoldHours` at most 2,160 (90 days), `expiryMinutes` 1,440, `reuseMaxAgeDays` 365, `simChangeWindowHours` 8,760, `lookupCacheMinutes` 10,080, `maxAttempts` 100, `maxStartsPerNumberPerHour` 10,000, `codeLength` 12; larger values throw `INVALID_CONFIG`. Values far past these used to overflow store TTLs after an SMS had gone out.
+- **A check over the attempt limit no longer closes the verification.** It throws `TOO_MANY_ATTEMPTS`; the verification closes as failed once `maxAttempts` wrong answers have come back, so a parallel retry can't reject a right code that is still being checked.
 
 ### Security
 From two adversarial review rounds on 2026-12-09 (six reviewer agents and an external reviewer). Each fix has a regression test in `test/adversarial.test.ts` or `test/adversarial-r2.test.ts` that fails on the code before it. Affects 0.3.2 and earlier.
@@ -38,6 +40,8 @@ From two adversarial review rounds on 2026-12-09 (six reviewer agents and an ext
 - **A provider's own attempt limit (`TOO_MANY_ATTEMPTS`) did not close the verification**, so later checks kept calling the provider. It now closes it.
 - **Committing a held binding restarted the reuse window, and reuse renewed itself.** Both now keep the time of the last phone proof.
 - **The notice could carry attacker-chosen text** through `appId`. Only a plain short name is shown.
+- **A stale write could leave the sealed number behind** after the final check. An in-flight copy written after the record finished is removed again.
+- Checked on real Redis and Postgres (READ COMMITTED) with 2 to 3 router instances each: veto vs approval, rejection vs approval, a NO at the end of a hold with clock skew, wrong codes timed around finalize and double submits all leave no vetoed claim committed, no final record reverted and no NO ignored.
 
 ### Upgrading from 0.3
 - Add `mode: "sandbox"` or `mode: "live"` wherever you pass `providers`.
@@ -49,7 +53,10 @@ From two adversarial review rounds on 2026-12-09 (six reviewer agents and an ext
 - Providers without `sendNotice` (Twilio Verify, Vonage, Sinch) send no notice: listen for `hold.started` and notify the user yourself, by email or push.
 
 ### Not fixed here (tracked)
-- E.164 canonicalisation (trunk-zero variants are separate numbers), a global daily SMS cap, Twilio `verifySid` across instances, provider error mapping and packaging items, and the store adapter findings on #9.
+- E.164 canonicalisation (trunk-zero variants are separate numbers), a global daily SMS cap, Twilio `verifySid` across instances, provider error mapping and packaging items, and the store adapter findings on #9 (Postgres `incr` under REPEATABLE READ / SERIALIZABLE, TTL bounds in the Redis script).
+- The veto words are English only and not configurable per locale, and Africa's Talking callbacks are not deduplicated by provider id, so a redelivered old NO can veto a newer held claim on the number.
+- The lookup cache can be stampeded by parallel first claims (a few extra paid lookups).
+- After a SIM swap, the attacker receives the notice and can reply NO, cancelling the owner's held claims. That is inherent in using the number as the channel.
 
 ## [0.3.2] - 2026-12-09 (pre-release)
 
