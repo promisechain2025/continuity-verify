@@ -58,20 +58,36 @@ const NOT_SENT_CODES = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
 
+/**
+ * True only if the error proves the request never reached the server. It walks the whole
+ * `cause` chain and every `AggregateError.errors` entry (happy-eyeballs connects can wrap one
+ * failure per address), up to a small depth. Every failure found must be a "not sent" code:
+ * one unknown or ambiguous failure anywhere (a reset, a timeout, an abort, an unknown code)
+ * makes the answer false, even when a deeper cause is a refused connection.
+ */
 export function neverReachedServer(e: unknown): boolean {
-  // Look through the `cause` chain and through AggregateError members (Node's
-  // happy-eyeballs connect can report one error per address tried). Depth-bounded.
-  // An AggregateError counts only when every member it carries is a not-sent code.
+  let sawNotSent = false;
+  let ambiguous = false;
   const seen = new Set<unknown>();
-  const walk = (x: unknown, depth: number): boolean => {
-    if (!x || typeof x !== "object" || depth > 5 || seen.has(x)) return false;
+  const walk = (x: unknown, depth: number): void => {
+    if (!x || typeof x !== "object") return;
+    if (seen.has(x)) return;
+    if (depth > 6) {
+      ambiguous = true; // too deep to vouch for
+      return;
+    }
     seen.add(x);
-    const o = x as { code?: unknown; cause?: unknown; errors?: unknown };
-    if (typeof o.code === "string" && NOT_SENT_CODES.has(o.code)) return true;
-    if (Array.isArray(o.errors) && o.errors.length > 0 && o.errors.every((m) => walk(m, depth + 1))) return true;
-    return walk(o.cause, depth + 1);
+    const err = x as { code?: unknown; cause?: unknown; errors?: unknown; name?: unknown };
+    if (typeof err.code === "string") {
+      if (NOT_SENT_CODES.has(err.code)) sawNotSent = true;
+      else ambiguous = true;
+    }
+    if (err.name === "TimeoutError" || err.name === "AbortError") ambiguous = true;
+    if (Array.isArray(err.errors)) for (const sub of err.errors) walk(sub, depth + 1);
+    walk(err.cause, depth + 1);
   };
-  return walk((e as { cause?: unknown } | undefined)?.cause, 0);
+  walk(e, 0);
+  return sawNotSent && !ambiguous;
 }
 
 /**

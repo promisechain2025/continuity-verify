@@ -12,7 +12,7 @@ Fixes from the review of the Africa's Talking adapter (continuity PR #9).
 
 ### Added
 - **Webhook token rotation:** `webhookAuth: { mode: "url_token", token: [newToken, oldToken] }`. Every token must be at least 16 characters; all are compared in constant time.
-- **`redactWebhookUrl(url, { secrets? })`** makes a callback URL safe to log: it redacts every `token` query value (any letter case), the last path segment, any user name or password, and the given secrets wherever they appear.
+- **`redactWebhookUrl(url, { secrets? })`** makes a callback URL safe to log: it redacts every `token` query value (any letter case), the last path segment, every token-like path segment (16+ URL-safe characters) wherever it sits, any user name or password, and the given secrets wherever they appear.
 - Twilio `60212` and Sinch `42901` (per-number limits) are final: mapped to `RATE_LIMITED` without a retry.
 - **Conformance kit:** new optional `arrange.timeout` and `arrange.connectionReset` scenarios, and `errors.server_error`, `errors.timeout` and `errors.connection_reset` now each have a `no_duplicate_send` check. A custom provider that resends after a 5xx, a timeout or a reset now fails the kit (scenarios you don't arrange are reported as skipped).
 

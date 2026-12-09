@@ -1,3 +1,4 @@
+import net from "node:net";
 import { describe, expect, it } from "vitest";
 import { neverReachedServer } from "../src/providers/http.js";
 
@@ -24,5 +25,24 @@ describe("neverReachedServer", () => {
     const loop: { code?: string; cause?: unknown } = {};
     loop.cause = loop;
     expect(neverReachedServer(fetchFailed(loop))).toBe(false);
+  });
+
+  it("a reset or timeout anywhere in the chain wins over a refused connection deeper down", () => {
+    const reset = Object.assign(new Error("reset"), { code: "ECONNRESET", cause: Object.assign(new Error("r"), { code: "ECONNREFUSED" }) });
+    expect(neverReachedServer(fetchFailed(reset))).toBe(false);
+    const timeout = Object.assign(new Error("t"), { name: "TimeoutError", cause: { code: "ECONNREFUSED" } });
+    expect(neverReachedServer(timeout)).toBe(false);
+    let deep: any = { code: "ECONNREFUSED" };
+    for (let i = 0; i < 20; i++) deep = { cause: deep };
+    expect(neverReachedServer(fetchFailed(deep))).toBe(false); // too deep to trust
+  });
+
+  it("recognises what Node's real fetch throws for a refused connection (closed local port, no external network)", async () => {
+    const srv = net.createServer().listen(0);
+    const port = (srv.address() as net.AddressInfo).port;
+    await new Promise((r) => srv.close(r));
+    for (const host of ["127.0.0.1", "localhost"]) {
+      expect(neverReachedServer(await fetch(`http://${host}:${port}/`).catch((x) => x)), host).toBe(true);
+    }
   });
 });

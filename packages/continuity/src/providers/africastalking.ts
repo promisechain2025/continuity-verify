@@ -583,11 +583,21 @@ export function generateWebhookToken(): string {
  * callback's only credential. It always replaces, with "[redacted]":
  * - the value of every query parameter named `token` (any letter case);
  * - the last non-empty path segment;
+ * - every path segment that looks like a token (16 or more of A-Z a-z 0-9 _ -), wherever it is;
  * - any user name and password in the URL.
  * Pass the accepted tokens as `secrets` to also redact them wherever else they appear
- * (for example a token that is not the last path segment). Relative URLs stay relative;
+ * (a token that is not token-like, or one in a query value or the fragment). Relative URLs stay relative;
  * a URL that can't be parsed becomes "[unparseable url]".
  */
+const TOKEN_LIKE = /^[A-Za-z0-9_-]{16,}$/;
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 export function redactWebhookUrl(url: string, opts: { secrets?: readonly string[] } = {}): string {
   const R = "[redacted]";
   try {
@@ -607,6 +617,11 @@ export function redactWebhookUrl(url: string, opts: { secrets?: readonly string[
       u.search = q.toString();
     }
     const segs = u.pathname.split("/");
+    // Every token-like segment (16+ of A-Z a-z 0-9 _ -, what generateWebhookToken() makes), wherever it sits...
+    for (let i = 0; i < segs.length; i++) {
+      if (segs[i] && TOKEN_LIKE.test(safeDecode(segs[i]!))) segs[i] = R;
+    }
+    // ...and always the last non-empty segment, the documented place for the token.
     for (let i = segs.length - 1; i >= 0; i--) {
       if (segs[i]) {
         segs[i] = R;

@@ -185,7 +185,7 @@ const v = new Continuity({
 **Callbacks are unsigned.** AT's documentation describes no signature or HMAC on its callbacks. The adapter therefore requires `webhookAuth`:
 
 - `url_token`: put a long random secret (`generateWebhookToken()`) in the callback URL registered in the AT dashboard, as the last path segment (`https://api.example.com/hooks/at/<secret>`) or `?token=<secret>`. Pass the URL your route received as `url`: `v.webhook({ provider: "africastalking", url: req.url, body })`. Compared in constant time against every accepted token.
-  - **The token is a secret inside a URL**, so access logs, proxies and error trackers can record it. Log `redactWebhookUrl(url, { secrets: [token] })` instead of the raw URL. It replaces every `token` query value (any letter case), the last path segment and any user name or password with `[redacted]`, and also redacts the accepted tokens wherever else they appear. Keep the token out of request logs at your proxy as well.
+  - **The token is a secret inside a URL**, so access logs, proxies and error trackers can record it. Log `redactWebhookUrl(url, { secrets: [token] })` instead of the raw URL. It replaces every `token` query value (any letter case), the last path segment, every path segment that looks like a token (16 or more of `A-Z a-z 0-9 _ -`, wherever it sits) and any user name or password with `[redacted]`, and also redacts the accepted tokens wherever else they appear (needed for a token that is not token-like, or one in another query parameter or the fragment). Keep the token out of request logs at your proxy as well.
   - **Rotation:** pass `token: [newToken, oldToken]`, change the URL in the AT dashboard, then drop the old token once callbacks arrive on the new one.
 - `ip_allowlist`: pass the socket's peer address as `remoteIp`. AT does not publish callback IP ranges, so get them from AT. Don't trust `X-Forwarded-For` unless your own proxy sets it.
 - `insecure_none`: accepts anything; only for a sandbox behind a tunnel you control.
@@ -238,7 +238,7 @@ Error mapping (the message carries Twilio's code, never credentials):
 | Twilio | Library error |
 |---|---|
 | `21608` (trial account, number not verified), `60200` (invalid parameter), `21211`, `21214`, `21614`, `60205` (landline) | `INVALID_PHONE` |
-| HTTP 429, `20429`, `60203` (max sends; `retryAfter` 600), `60212` | `RATE_LIMITED` |
+| HTTP 429, `20429`, `60203` (max sends; `retryAfter` 600), `60212` | `RATE_LIMITED`. `60203`, `60202` and `60212` are per-number limits: final, never retried |
 | `60202` or status `max_attempts_reached` on check | `TOO_MANY_ATTEMPTS` |
 | `401` / `403` / `20003` | `PROVIDER_ERROR` ("authentication failed") |
 | Anything else (for example `60410` Fraud Guard block, `21408` region not enabled) | `PROVIDER_ERROR` with Twilio's code and message |
@@ -272,7 +272,7 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 | Sinch answer | Library error |
 |---|---|
 | `40001`, `40002`, `40005`, `40300` (blacklisted), `42201` (no route) | `INVALID_PHONE` |
-| `42901` (same number too quickly), `42900`, HTTP 429 | `RATE_LIMITED` |
+| `42901` (same number too quickly), `42900`, HTTP 429 | `RATE_LIMITED`. `42901` is a per-number limit: final, never retried; `42900` and a plain 429 are retried up to `maxRetries` |
 | `401` / `401xx` (bad auth), `40200` (no credit), `5xx` | `PROVIDER_ERROR` |
 | check: status `SUCCESSFUL` | `{ ok: true }` |
 | check: `FAIL`, `PENDING`, `DENIED`, `ABORTED`, error `40003` (wrong code), `40400` (unknown id) | `{ ok: false }` |

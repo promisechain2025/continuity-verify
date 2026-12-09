@@ -575,8 +575,12 @@ describe("africastalking: URL token rotation and redaction", () => {
       `/hooks/at/${S}?Token=`,
     ];
     for (const u of leaks) expect(redactWebhookUrl(u), u).not.toContain(S);
-    // A token that is not the last segment: pass the accepted tokens as secrets.
-    expect(redactWebhookUrl(`https://x/hooks/${S}/delivery`)).toContain(S);
+    // A token that is not the last segment is still redacted when it looks like a token (16+ URL-safe characters)...
+    expect(redactWebhookUrl(`https://x/hooks/${S}/delivery`)).not.toContain(S);
+    expect(redactWebhookUrl(`https://x/${S}/hooks/${"b".repeat(20)}/at`)).toBe("https://x/[redacted]/hooks/[redacted]/[redacted]");
+    // ...and an unusual one (not token-like, not last) needs the accepted tokens passed as secrets.
+    expect(redactWebhookUrl("https://x/hooks/odd.tok/delivery")).toContain("odd.tok");
+    expect(redactWebhookUrl("https://x/hooks/odd.tok/delivery", { secrets: ["odd.tok"] })).not.toContain("odd.tok");
     expect(redactWebhookUrl(`https://x/hooks/${S}/delivery`, { secrets: [S, ""] })).toBe("https://x/hooks/[redacted]/[redacted]");
     expect(redactWebhookUrl(`https://x/a?b=${encodeURIComponent(S + "/+")}`, { secrets: [S + "/+"] })).not.toContain(S);
   });
