@@ -566,3 +566,82 @@ describe("no sealed number is left behind", () => {
     expect(store.dump()).not.toContain("phoneSealed");
   });
 });
+
+/** Throws once on the first write whose key matches. */
+class FailOnceStore extends MemoryStore {
+  failOn: ((k: string, v: any) => boolean) | null = null;
+  override async set<T>(key: string, value: T, ttl?: number) {
+    if (this.failOn && this.failOn(key, value)) {
+      this.failOn = null;
+      throw new Error("store timeout");
+    }
+    return super.set(key, value, ttl);
+  }
+}
+
+describe("Grok N1: a clear or veto whose write fails is finished later, not lost", () => {
+  async function held() {
+    const clock = createTestClock();
+    const store = new FailOnceStore(clock);
+    const v = new Continuity({ mode: "sandbox", clock, store, providers: [fakeSms(), fakeLookup()] });
+    const s = await v.start(KE, { appId: "app", device: { keyHash: KA } });
+    await v.check(s.id, { code: "000000" });
+    const NO = () => v.webhook({ provider: "fakeSms", body: { type: "message", channel: "sms", from: KE, text: "NO" } });
+    return { v, clock, store, s, NO };
+  }
+
+  it("a NO whose save throws once still vetoes on redelivery", async () => {
+    const { v, store, s, NO } = await held();
+    store.failOn = (k, val) => k === `end:${s.id}` && val.status === "vetoed";
+    await expect(NO()).rejects.toThrow(/store timeout/);
+    expect((await NO()).handled).toBe(true);
+    expect((await v.check(s.id)).vetoed).toBe(true);
+  });
+
+  it("a NO whose save throws once is finished by the next check, even after holdUntil", async () => {
+    const { v, clock, store, s, NO } = await held();
+    store.failOn = (k, val) => k === `end:${s.id}` && val.status === "vetoed";
+    await expect(NO()).rejects.toThrow(/store timeout/);
+    clock.advance("25h");
+    const r = await v.check(s.id);
+    expect(r.vetoed).toBe(true);
+    expect((await v.start(KE, { appId: "app", device: { keyHash: KA } })).method).not.toBe("reuse");
+  });
+
+  it("a wait-commit whose binding write throws once commits on the next check, and a NO can't win after it", async () => {
+    const { v, clock, store, s, NO } = await held();
+    clock.advance("24h");
+    store.failOn = (k) => k.startsWith("bind:");
+    await expect(v.check(s.id)).rejects.toThrow(/store timeout/);
+    const r = await v.check(s.id);
+    expect(r.hold.active).toBe(false);
+    expect(r.vetoed).not.toBe(true);
+    expect((await NO()).handled).toBe(false);
+    expect((await v.start(KE, { appId: "app", device: { keyHash: KA } })).method).toBe("reuse");
+  });
+
+  it("a commit whose record save throws after the binding landed is never turned into a veto", async () => {
+    const { v, clock, store, s, NO } = await held();
+    clock.advance("24h");
+    store.failOn = (k, val) => k === `end:${s.id}` && val.holdActive === false;
+    await expect(v.check(s.id)).rejects.toThrow(/store timeout/);
+    expect((await NO()).handled).toBe(false);
+    const r = await v.check(s.id);
+    expect(r.hold.active).toBe(false);
+    expect(r.vetoed).not.toBe(true);
+  });
+});
+
+describe("Grok D1: the documented Africa's Talking setups construct", () => {
+  const store = new MemoryStore(createTestClock());
+  const persistent = Object.assign(Object.create(Object.getPrototypeOf(store)), store, { persistent: true }) as Store;
+  it("sandbox endpoint with mode: sandbox", () => {
+    const at = africastalking({ username: "sandbox", apiKey: "k", shortCode: "20880", sandbox: true, webhookAuth: { mode: "url_token", token: "t".repeat(32) } });
+    expect(() => new Continuity({ mode: "sandbox", providers: [at], store: persistent, hmacKey: "k".repeat(32) })).not.toThrow();
+    expect(() => new Continuity({ mode: "live", providers: [at], store: persistent, hmacKey: "k".repeat(32) })).toThrow(/sandbox-only/);
+  });
+  it("production endpoint with mode: live", () => {
+    const at = africastalking({ username: "myapp", apiKey: "k", sandbox: false, store: persistent, webhookAuth: { mode: "url_token", token: "t".repeat(32) } });
+    expect(() => new Continuity({ mode: "live", providers: [at], store: persistent, hmacKey: "k".repeat(32) })).not.toThrow();
+  });
+});

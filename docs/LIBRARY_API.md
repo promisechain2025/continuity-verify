@@ -148,7 +148,8 @@ const at = africastalking({
 });
 
 const v = new Continuity({
-  mode: "live",                    // live mode = real adapters; use AT's sandbox endpoint for a safe first run
+  mode: "sandbox",                 // AT's sandbox endpoint is sandbox-only. In production: sandbox: false,
+                                   // your app's username, store: myPersistentStore, and mode: "live"
   providers: [at],
   store: myPersistentStore,
   hmacKey: process.env.CONTINUITY_HMAC_KEY!,

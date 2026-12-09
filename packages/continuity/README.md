@@ -201,7 +201,9 @@ const at = africastalking({
   sandbox: true,               // AT sandbox endpoint (simulator, no charge)
   webhookAuth: { mode: "url_token", token: process.env.AT_WEBHOOK_TOKEN! },
 });
-const v = new Continuity({ mode: "live", providers: [at], store: myPersistentStore, hmacKey });
+// AT's sandbox endpoint is sandbox-only. In production: sandbox: false, your app's username,
+// store: myPersistentStore in africastalking(), and mode: "live".
+const v = new Continuity({ mode: "sandbox", providers: [at], store: myPersistentStore, hmacKey });
 
 // your callback route (AT posts form-encoded bodies)
 app.post("/hooks/at/:token", async (req, res) => {

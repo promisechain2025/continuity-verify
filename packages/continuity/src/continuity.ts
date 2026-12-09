@@ -611,8 +611,33 @@ export class Continuity {
     if (rec.status !== "final" || !rec.holdActive) return false;
     if (rec.holdUntil !== undefined && now >= rec.holdUntil) return false;
     // Same fence as clearing the hold: a veto that loses to a commit changes nothing and reports
-    // nothing; one that wins means the commit never happens.
-    if ((await this.store.incr(`settle:${rec.id}`, this.ttl())) > 1) return false;
+    // nothing; one that wins means the commit never happens. A veto recorded earlier whose
+    // writes failed is finished here (a redelivered NO).
+    if ((await this.settle(rec.id, "veto")) !== "veto") return false;
+    await this.applyVeto(rec);
+    return true;
+  }
+
+  /**
+   * Takes the clear-or-veto fence `settle:<id>` and records the decision in `settled:<id>`
+   * before any side effect, so a decision whose writes fail (a store error, a crash) is finished
+   * by the next caller instead of wedging the claim: the writes are idempotent. Returns the
+   * decision to carry out, or null when another caller holds the fence and hasn't recorded one.
+   */
+  private async settle(id: string, want: Settled): Promise<Settled | null> {
+    if ((await this.store.incr(`settle:${id}`, this.ttl())) === 1) {
+      try {
+        await this.store.set(`settled:${id}`, want, this.ttl());
+      } catch (e) {
+        await this.store.del(`settle:${id}`);
+        throw e;
+      }
+      return want;
+    }
+    return (await this.store.get<Settled>(`settled:${id}`)) ?? null;
+  }
+
+  private async applyVeto(rec: Verification): Promise<void> {
     rec.status = "vetoed";
     rec.holdActive = false;
     delete rec.pendingBinding;
@@ -625,7 +650,6 @@ export class Continuity {
     }
     this.emit("veto.received", { id: rec.id, phone: rec.phoneHash });
     this.emit("hold.cleared", { id: rec.id, phone: rec.phoneHash, by: "veto" });
-    return true;
   }
 
   // ---------------------------------------------------------------- sandbox helpers
@@ -870,6 +894,9 @@ export class Continuity {
 
   private async refreshHold(rec: Verification, proof: CheckProof, now: number): Promise<Verification> {
     if (!rec.holdActive) return rec;
+    // A clear or veto was decided but its writes did not all land: finish it.
+    const decided = await this.store.get<Settled>(`settled:${rec.id}`);
+    if (decided) return this.applySettled(rec, decided);
     const ended = rec.holdUntil !== undefined && now >= rec.holdUntil;
     // The device bound before this claim can reject it while it is held, just as the number
     // can reply NO.
@@ -883,7 +910,17 @@ export class Continuity {
     if (!by) return rec;
     // Clearing and vetoing are decided by one fence, `settle:<id>`: whichever comes first wins,
     // and the other changes nothing.
-    if ((await this.store.incr(`settle:${rec.id}`, this.ttl())) > 1) return (await this.load(rec.id)) ?? rec;
+    const d = await this.settle(rec.id, by);
+    if (!d) return (await this.load(rec.id)) ?? rec;
+    return this.applySettled(rec, d);
+  }
+
+  private async applySettled(rec: Verification, d: Settled): Promise<Verification> {
+    if (d === "veto") {
+      await this.applyVeto(rec);
+      return (await this.load(rec.id)) ?? rec;
+    }
+    const by: ClearedBy = d;
     rec.holdActive = false;
     if (rec.pendingBinding) {
       // Keep the time of the verification itself: committing later must not restart the
@@ -1240,6 +1277,9 @@ function checkText(field: string, value: unknown, max: number, required = false)
     throw new ContinuityError("INVALID_INPUT", `${field} must be a non-empty string of at most ${max} printable characters`);
   }
 }
+
+/** What the clear-or-veto fence decided: a veto, or a clear and by whom. */
+type Settled = "veto" | ClearedBy;
 
 /** Provider error codes that prove nothing was sent. */
 const NOT_SENT: readonly string[] = ["INVALID_PHONE", "RATE_LIMITED"];
