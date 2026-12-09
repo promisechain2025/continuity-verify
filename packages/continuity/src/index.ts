@@ -19,6 +19,7 @@ export * from "./types.js";
 export {
   africastalking,
   generateWebhookToken,
+  redactWebhookUrl,
   ipMatches,
   AFRICASTALKING_SMS_URL,
   AFRICASTALKING_REJECT_CALL_XML,

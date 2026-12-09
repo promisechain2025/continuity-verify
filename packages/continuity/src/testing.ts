@@ -45,8 +45,23 @@ export interface ConformanceOptions {
     authFailure?: Arrange;
     /** The backend says "too many requests". `start` must reject with `RATE_LIMITED`. */
     rateLimited?: Arrange;
-    /** The backend answers HTTP 5xx (and keeps doing so). `start` must reject with `PROVIDER_ERROR`. */
+    /**
+     * The backend answers HTTP 5xx (and keeps doing so). `start` must reject with `PROVIDER_ERROR`
+     * and must not send again: a 5xx can follow a message that was already sent.
+     */
     serverError?: Arrange;
+    /**
+     * The backend receives the send request (count it in `sends()`) but the answer is lost: make your
+     * fake `fetch` throw an Error named "TimeoutError" after counting. `start` must reject with
+     * `PROVIDER_ERROR` and must not send again.
+     */
+    timeout?: Arrange;
+    /**
+     * Like `timeout`, but the connection is reset after the request was sent: throw
+     * `new TypeError("fetch failed", { cause: { code: "ECONNRESET" } })` after counting.
+     * `start` must reject with `PROVIDER_ERROR` and must not send again.
+     */
+    connectionReset?: Arrange;
   };
   /**
    * Checks to skip, by id, with the reason. Use sparingly (for example `start.rejects_bad_phone` for a
@@ -213,21 +228,24 @@ export async function runProviderConformance(provider: Provider, opts: Conforman
 
   // ---- 3. Failure mapping, secret hygiene, duplicate sends -----------------------------------
   const scenarios: Array<{
-    key: "invalidPhone" | "authFailure" | "rateLimited" | "serverError";
+    key: "invalidPhone" | "authFailure" | "rateLimited" | "serverError" | "timeout" | "connectionReset";
     id: string;
     title: string;
     allowed: ErrorCode[];
-    final: boolean;
+    /** Why a second send is not allowed: the error is final, or the first message may already be out. */
+    noResend?: string;
   }> = [
-    { key: "invalidPhone", id: "errors.invalid_phone", title: "a refused number maps to INVALID_PHONE", allowed: ["INVALID_PHONE"], final: true },
-    { key: "authFailure", id: "errors.auth_failure", title: "bad credentials map to PROVIDER_ERROR or INVALID_CONFIG", allowed: ["PROVIDER_ERROR", "INVALID_CONFIG"], final: true },
-    { key: "rateLimited", id: "errors.rate_limited", title: "a rate limit maps to RATE_LIMITED", allowed: ["RATE_LIMITED"], final: false },
-    { key: "serverError", id: "errors.server_error", title: "a server error maps to PROVIDER_ERROR", allowed: ["PROVIDER_ERROR"], final: false },
+    { key: "invalidPhone", id: "errors.invalid_phone", title: "a refused number maps to INVALID_PHONE", allowed: ["INVALID_PHONE"], noResend: "a final error is not retried" },
+    { key: "authFailure", id: "errors.auth_failure", title: "bad credentials map to PROVIDER_ERROR or INVALID_CONFIG", allowed: ["PROVIDER_ERROR", "INVALID_CONFIG"], noResend: "a final error is not retried" },
+    { key: "rateLimited", id: "errors.rate_limited", title: "a rate limit maps to RATE_LIMITED", allowed: ["RATE_LIMITED"] },
+    { key: "serverError", id: "errors.server_error", title: "a server error maps to PROVIDER_ERROR", allowed: ["PROVIDER_ERROR"], noResend: "a send that may have gone out is not retried" },
+    { key: "timeout", id: "errors.timeout", title: "a lost answer (timeout) maps to PROVIDER_ERROR", allowed: ["PROVIDER_ERROR"], noResend: "a send that may have gone out is not retried" },
+    { key: "connectionReset", id: "errors.connection_reset", title: "a reset after sending maps to PROVIDER_ERROR", allowed: ["PROVIDER_ERROR"], noResend: "a send that may have gone out is not retried" },
   ];
 
   for (const sc of scenarios) {
     const arrange = opts.arrange[sc.key];
-    const ids = [sc.id, `${sc.id}.no_secret_leak`, ...(sc.final ? [`${sc.id}.no_duplicate_send`] : [])];
+    const ids = [sc.id, `${sc.id}.no_secret_leak`, ...(sc.noResend ? [`${sc.id}.no_duplicate_send`] : [])];
     if (!arrange) {
       for (const id of ids) skipped(id, sc.title, `skipped: no arrange.${sc.key} given`);
       continue;
@@ -267,10 +285,10 @@ export async function runProviderConformance(provider: Provider, opts: Conforman
       must(!text.replace(/\D/g, "").includes(phoneDigits), "an error message contains the phone number (it would land in logs)");
     });
 
-    if (sc.final) {
-      await check(`${sc.id}.no_duplicate_send`, `${sc.title}: a final error is not retried (at most one request sent)`, async () => {
+    if (sc.noResend) {
+      await check(`${sc.id}.no_duplicate_send`, `${sc.title}: ${sc.noResend} (at most one request sent)`, async () => {
         const c = await run();
-        must(c.sent <= 1, `${c.sent} send requests reached the backend for one start that ended in a final error`);
+        must(c.sent <= 1, `${c.sent} send requests reached the backend for one start that ended in ${sc.id}; ${sc.noResend}`);
       });
     }
   }

@@ -5,6 +5,7 @@ import {
   ContinuityError,
   africastalking,
   createTestClock,
+  redactWebhookUrl,
   fakeWhatsApp,
   MemoryStore,
   type AfricasTalkingConfig,
@@ -21,6 +22,11 @@ interface Call {
 }
 
 type Reply = Response | Error;
+
+/** What Node's fetch throws when the TCP connection is refused: nothing reached the server. */
+function refused(): Error {
+  return Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+}
 
 /** Mocked fetch: answers from a queue, records every request. Never touches the network. */
 function mockFetch(replies: Reply[]) {
@@ -130,9 +136,26 @@ describe("africastalking: sending SMS codes", () => {
 
   it("uses the production endpoint when sandbox is false", async () => {
     const m = mockFetch([atJson(102)]);
-    const p = africastalking(cfg(m.fn, { sandbox: false, username: "myapp" }));
+    const p = africastalking(cfg(m.fn, { sandbox: false, username: "myapp", store: new PersistentTestStore(createTestClock()) }));
     await p.start!({ phone: KE, method: "sms_code", verificationId: "ver_1" });
     expect(m.calls[0]!.url).toBe(AFRICASTALKING_SMS_URL.live);
+  });
+
+  it("production needs a shared persistent store (a code from one instance must check on another)", () => {
+    const m = mockFetch([]);
+    expect(() => africastalking(cfg(m.fn, { sandbox: false, username: "myapp" }))).toThrow(/persistent: true/);
+    expect(() =>
+      africastalking(cfg(m.fn, { sandbox: false, username: "myapp", store: new MemoryStore(createTestClock()) })),
+    ).toThrow(/persistent: true/);
+  });
+
+  it("two production instances sharing a store check each other's codes", async () => {
+    const store = new PersistentTestStore(createTestClock());
+    const m = mockFetch([atJson(101)]);
+    const a = africastalking(cfg(m.fn, { sandbox: false, username: "myapp", store }));
+    const b = africastalking(cfg(m.fn, { sandbox: false, username: "myapp", store }));
+    await a.start!({ phone: KE, method: "sms_code", verificationId: "ver_1" });
+    expect(await b.check!({ method: "sms_code", verificationId: "ver_1", code: sentCode(m.calls[0]!) })).toEqual({ ok: true });
   });
 
   it("omits from when no senderId is set", async () => {
@@ -219,21 +242,40 @@ describe("africastalking: errors and retries", () => {
     expect(m.calls).toHaveLength(1);
   });
 
-  it("retries HTTP 5xx and network errors, then succeeds", async () => {
-    const m = mockFetch([new Response("oops", { status: 503 }), new TypeError("fetch failed"), atJson(101)]);
+  it("retries only failures that prove nothing was sent: a refused connection and HTTP 429", async () => {
+    const m = mockFetch([refused(), new Response("", { status: 429 }), atJson(101)]);
     const p = africastalking(cfg(m.fn));
     await start(p);
     expect(m.calls).toHaveLength(3);
-    // Same code in every try, so a retry that did reach AT doesn't send a second, different code.
     expect(new Set(m.calls.map(sentCode)).size).toBe(1);
   });
 
+  it("never retries after the SMS may have been sent: 5xx, timeout, reset or unknown network error", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const reset = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+    for (const failure of [new Response("oops", { status: 503 }), new Response("", { status: 500 }), timeout, reset, new TypeError("fetch failed")]) {
+      const m = mockFetch([failure, atJson(101)]);
+      const p = africastalking(cfg(m.fn, { maxRetries: 2 }));
+      await expect(start(p)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+      expect(m.calls).toHaveLength(1);
+      // The code is forgotten, so a later check can't pass on an unconfirmed send.
+      expect(await p.check!({ method: "sms_code", verificationId: "ver_1", code: sentCode(m.calls[0]!) })).toEqual({ ok: false });
+    }
+  });
+
   it("gives up after maxRetries and forgets the code", async () => {
-    const m = mockFetch([new Response("", { status: 500 }), new Response("", { status: 502 }), new Response("", { status: 500 })]);
+    const m = mockFetch([refused(), refused(), refused()]);
     const p = africastalking(cfg(m.fn, { maxRetries: 2 }));
-    await expect(start(p)).rejects.toMatchObject({ code: "PROVIDER_ERROR", message: expect.stringContaining("HTTP 500") });
+    await expect(start(p)).rejects.toMatchObject({ code: "PROVIDER_ERROR", message: expect.stringContaining("network error") });
     expect(m.calls).toHaveLength(3);
     expect(await p.check!({ method: "sms_code", verificationId: "ver_1", code: sentCode(m.calls[0]!) })).toEqual({ ok: false });
+  });
+
+  it("the notice is not resent after a timeout either", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const m = mockFetch([timeout, atJson(101)]);
+    await expect(africastalking(cfg(m.fn)).sendNotice!(KE, "Reply NO")).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+    expect(m.calls).toHaveLength(1);
   });
 
   it("maps HTTP 429 to RATE_LIMITED with retryAfter", async () => {
@@ -243,13 +285,6 @@ describe("africastalking: errors and retries", () => {
     expect(m.calls).toHaveLength(2);
   });
 
-  it("treats a timeout as retryable", async () => {
-    const t = new Error("timed out");
-    t.name = "TimeoutError";
-    const m = mockFetch([t, atJson(101)]);
-    await start(africastalking(cfg(m.fn)));
-    expect(m.calls).toHaveLength(2);
-  });
 
   it("rejects a non-JSON success body", async () => {
     const m = mockFetch([new Response("<html>", { status: 201 })]);
@@ -498,5 +533,70 @@ describe("africastalking through the router", () => {
     const v = new Continuity({ clock, store: new MemoryStore(clock), providers: [{ name: "africastalking" }, fakeWhatsApp()] });
     const s = await v.start(KE);
     expect(s.id).toMatch(/^ver_/);
+  });
+});
+
+describe("africastalking: URL token rotation and redaction", () => {
+  const OLD = "o".repeat(32);
+  const body = { from: KE, to: "12345", text: "NO", date: "2026-12-09", id: "1" };
+
+  it("accepts any token in a rotation list, and nothing else", async () => {
+    const p = africastalking(cfg(mockFetch([]).fn, { webhookAuth: { mode: "url_token", token: [TOKEN, OLD] } }));
+    for (const t of [TOKEN, OLD]) {
+      await expect(p.parseCallback({ provider: "africastalking", url: `https://api.example.com/hooks/at/${t}`, body })).resolves.toMatchObject({ kind: "incoming_sms" });
+    }
+    await expect(
+      p.parseCallback({ provider: "africastalking", url: `https://api.example.com/hooks/at/${"x".repeat(32)}`, body }),
+    ).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+  });
+
+  it("refuses an empty or short token list", () => {
+    const f = mockFetch([]).fn;
+    expect(() => africastalking(cfg(f, { webhookAuth: { mode: "url_token", token: [] } }))).toThrow(/token/);
+    expect(() => africastalking(cfg(f, { webhookAuth: { mode: "url_token", token: [TOKEN, "short"] } }))).toThrow(/16 characters/);
+  });
+
+  it("redactWebhookUrl hides the path or query token", () => {
+    expect(redactWebhookUrl(`https://api.example.com/hooks/at/${TOKEN}`)).toBe("https://api.example.com/hooks/at/[redacted]");
+    expect(redactWebhookUrl(`https://api.example.com/hooks/at?token=${TOKEN}&x=1`)).toBe("https://api.example.com/hooks/[redacted]?token=[redacted]&x=1");
+    expect(redactWebhookUrl(`/hooks/at/${TOKEN}/`)).toBe("/hooks/at/[redacted]/");
+    expect(redactWebhookUrl(`/hooks/at/${TOKEN}`)).not.toContain(TOKEN);
+  });
+
+  it("redactWebhookUrl hides a token-like value in any query parameter, the fragment, or a segment with extras", () => {
+    const S = "Ab3_-xYz9876543210QwErTy";
+    for (const u of [
+      `https://x/hooks/at#${S}`,
+      `https://x/hooks/at?t=${S}`,
+      `https://x/hooks/at?key=${S}&token=a`,
+      `https://x/hooks/${S};v=1/delivery`,
+      `https://x/hooks/${encodeURIComponent(S + "/")}/delivery`,
+    ]) {
+      expect(redactWebhookUrl(u), u).not.toContain(S);
+    }
+    // Short, ordinary values are kept so the log stays useful.
+    expect(redactWebhookUrl("https://x/hooks/at/abc?id=42&status=Success#top")).toBe("https://x/hooks/at/[redacted]?id=42&status=Success#top");
+  });
+
+  it("redactWebhookUrl leaves no token behind in the reviewed edge cases", () => {
+    const S = "SECRETSECRETSECRET1234";
+    const leaks = [
+      `https://x/hooks/at?Token=${S}`,
+      `https://x/hooks/at?TOKEN=${S}&token=${S}`,
+      `https://x/hooks/at/${S}?token=`,
+      `https://x/hooks/at/${S}?token=other`,
+      `https://user:${S}@x/hooks/at/abc`,
+      `https://${S}@x/hooks/at/abc`,
+      `/hooks/at/${S}?Token=`,
+    ];
+    for (const u of leaks) expect(redactWebhookUrl(u), u).not.toContain(S);
+    // A token that is not the last segment is still redacted when it looks like a token (16+ URL-safe characters)...
+    expect(redactWebhookUrl(`https://x/hooks/${S}/delivery`)).not.toContain(S);
+    expect(redactWebhookUrl(`https://x/${S}/hooks/${"b".repeat(20)}/at`)).toBe("https://x/[redacted]/hooks/[redacted]/[redacted]");
+    // ...and an unusual one (not token-like, not last) needs the accepted tokens passed as secrets.
+    expect(redactWebhookUrl("https://x/hooks/odd.tok/delivery")).toContain("odd.tok");
+    expect(redactWebhookUrl("https://x/hooks/odd.tok/delivery", { secrets: ["odd.tok"] })).not.toContain("odd.tok");
+    expect(redactWebhookUrl(`https://x/hooks/${S}/delivery`, { secrets: [S, ""] })).toBe("https://x/hooks/[redacted]/[redacted]");
+    expect(redactWebhookUrl(`https://x/a?b=${encodeURIComponent(S + "/+")}`, { secrets: [S + "/+"] })).not.toContain(S);
   });
 });

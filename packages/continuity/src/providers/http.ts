@@ -25,8 +25,8 @@ export interface HttpRequest {
   url: string;
   json?: unknown;
   headers?: Record<string, string>;
-  /** Which failures may be retried: everything transient, only HTTP 429, or nothing. */
-  retry: "transient" | "rate_limit_only" | "none";
+  /** Which failures may be retried (see `RetryMode`). Use "send" for any request that sends a message. */
+  retry: RetryMode;
   /** Returns true for a response that is a final answer even though it is a 429 or 5xx (never retried, mapped by the caller). */
   isFinal?: (status: number, body: unknown) => boolean;
 }
@@ -41,6 +41,71 @@ export interface HttpResponse {
 /** Strips anything that looks like a phone number from a vendor-supplied message and shortens it. */
 export function redact(text: string, max = 160): string {
   return text.replace(/\+?\d[\d\s().-]{5,}\d/g, "[number]").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/**
+ * Connection errors that happen before any byte of the request reaches the provider
+ * (Node's fetch puts the code on `cause`). Only these are safe to retry for a request
+ * that sends a message: after a timeout, a reset or a 5xx the message may already be
+ * on its way, and a retry would send (and bill) it twice.
+ */
+const NOT_SENT_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/**
+ * True only if the error proves the request never reached the server. It walks the whole
+ * `cause` chain and every `AggregateError.errors` entry (happy-eyeballs connects can wrap one
+ * failure per address), up to a small depth. Every failure found must be a "not sent" code:
+ * one unknown or ambiguous failure anywhere (a reset, a timeout, an abort, an unknown code)
+ * makes the answer false, even when a deeper cause is a refused connection.
+ */
+export function neverReachedServer(e: unknown): boolean {
+  let sawNotSent = false;
+  let ambiguous = false;
+  const seen = new Set<unknown>();
+  const walk = (x: unknown, depth: number): void => {
+    if (!x || typeof x !== "object") return;
+    if (seen.has(x)) return;
+    if (depth > 6) {
+      ambiguous = true; // too deep to vouch for
+      return;
+    }
+    seen.add(x);
+    const err = x as { code?: unknown; cause?: unknown; errors?: unknown; name?: unknown };
+    if (typeof err.code === "string") {
+      if (NOT_SENT_CODES.has(err.code)) sawNotSent = true;
+      else ambiguous = true;
+    }
+    if (err.name === "TimeoutError" || err.name === "AbortError") ambiguous = true;
+    if (Array.isArray(err.errors)) for (const sub of err.errors) walk(sub, depth + 1);
+    walk(err.cause, depth + 1);
+  };
+  walk(e, 0);
+  return sawNotSent && !ambiguous;
+}
+
+/**
+ * Retry rules shared by the adapters:
+ * - "transient": network errors, timeouts, HTTP 429 and 5xx (safe only for reads and checks);
+ * - "send": only failures that prove nothing was sent: a connection that never opened, or HTTP 429;
+ * - "rate_limit_only": HTTP 429 only;
+ * - "none": never.
+ */
+export type RetryMode = "transient" | "send" | "rate_limit_only" | "none";
+
+export function retryNetworkError(mode: RetryMode, e: unknown): boolean {
+  return mode === "transient" || (mode === "send" && neverReachedServer(e));
+}
+
+export function retryStatus(mode: RetryMode, status: number): boolean {
+  if (status === 429) return mode !== "none";
+  return status >= 500 && mode === "transient";
 }
 
 export function providerError(provider: string, code: ErrorCode, message: string, retryAfter?: number): ContinuityError {
@@ -77,7 +142,7 @@ export function makeHttpClient(o: HttpClientOptions) {
         });
       } catch (e) {
         last = providerError(o.provider, "PROVIDER_ERROR", (e as { name?: string })?.name === "TimeoutError" ? "request timed out" : "network error");
-        if (r.retry === "transient") continue;
+        if (retryNetworkError(r.retry, e)) continue;
         throw last;
       }
       const text = await res.text().catch(() => "");
@@ -93,7 +158,7 @@ export function makeHttpClient(o: HttpClientOptions) {
           res.status === 429
             ? providerError(o.provider, "RATE_LIMITED", `${o.label} rate-limited the request`, Number.isFinite(ra) && ra > 0 ? ra : undefined)
             : providerError(o.provider, "PROVIDER_ERROR", `${o.label} answered HTTP ${res.status}`);
-        if (r.retry === "transient" || (r.retry === "rate_limit_only" && res.status === 429)) continue;
+        if (retryStatus(r.retry, res.status)) continue;
         throw last;
       }
       return { status: res.status, ok: res.ok, body };

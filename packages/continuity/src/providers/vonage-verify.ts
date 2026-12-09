@@ -40,7 +40,7 @@ export interface VonageVerifyConfig {
   prefixes?: string[];
   /** Per-method cost in USD for least-cost routing. */
   cost?: Partial<Record<Method, number>>;
-  /** Retries after the first try for network errors, timeouts, HTTP 429 and 5xx on `start`. Default 1; use 0 to never risk a second SMS. */
+  /** Retries after the first try. Default 1. A send (`start`) is retried only if it never reached the vendor (connection refused, host not found, DNS failure, network unreachable) or on HTTP 429, never after a timeout, a reset or a 5xx. */
   maxRetries?: number;
   /** Per-request timeout. Default 10 000 ms. */
   timeoutMs?: number;
@@ -162,7 +162,8 @@ export function vonageVerify(cfg: VonageVerifyConfig): VonageVerifyProvider {
           // Vonage wants the number without a leading "+".
           workflow: [{ channel: "sms", to: req.phone.slice(1) }],
         },
-        retry: "transient",
+        // Sends an SMS: never retried after it may have reached Vonage.
+        retry: "send",
       });
       if (!r.ok) throwFor(r.status, r.body);
       const id = (r.body as { request_id?: unknown } | undefined)?.request_id;

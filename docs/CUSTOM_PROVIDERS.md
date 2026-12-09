@@ -25,7 +25,7 @@ Most providers need only `name`, `methods`, `start` and `check`.
 
 ### `start`: what it must do
 
-- **Send at most one code per call.** Never loop or retry a send on an error that says the number or the credentials are wrong (a *final* error). Retry only transient failures (network error, timeout, HTTP 5xx, HTTP 429), a bounded number of times, and let the user turn retries off: a lost response can mean the message was sent, and a retry sends it again.
+- **Send at most one code per call.** Never loop or retry a send on an error that says the number or the credentials are wrong (a *final* error). Retry a send only when it provably never reached the vendor (connection refused, host not found, DNS failure) or on HTTP 429, a bounded number of times. Do not retry a send after a timeout, a reset or an HTTP 5xx: the message may have gone out, and a retry sends a second one.
 - **Validate the number** is E.164 (`+` and 7 to 15 digits) and throw `INVALID_PHONE` before calling anything.
 - **Return a JSON-safe result.** `ref` is an opaque string the router stores and hands back to `check` (for example the vendor's verification id). `target` is the business number for reverse flows. `proved: true` is for proofs that finished at `start` (carrier silent).
 - If **you** generate the code (a gateway that only sends text), store only a keyed hash, bound to `verificationId`, with a TTL, in a shared store. If the **vendor** generates and checks the code (Twilio Verify, Vonage Verify, Sinch Verification), keep no code state.
@@ -76,7 +76,7 @@ export function acmeSms(cfg: { url: string; token: string; macKey: string; store
         body: JSON.stringify({ to: phone, text: `${code} is your Acme code. Never share it.` }),
       }).catch(() => undefined);
       if (res?.ok) return {};
-      await cfg.store.del(`acme:${verificationId}`); // nothing was sent, so no code can be checked
+      await cfg.store.del(`acme:${verificationId}`); // a failed start leaves the router nothing to check this code against
       if (!res) throw fail("PROVIDER_ERROR", "gateway unreachable");
       if (res.status === 400) throw fail("INVALID_PHONE", "gateway refused the number");
       if (res.status === 429) throw fail("RATE_LIMITED", "gateway rate limit");
@@ -175,9 +175,10 @@ It checks that:
 | `check.accepts_right_code` / `check.rejects_wrong_code` | the right code is accepted; a wrong one gives `{ ok: false }` without throwing |
 | `check.rejects_garbage` | a missing, non-numeric or unknown-reference code is never accepted |
 | `start.rejects_bad_phone` | a non-E.164 number is `INVALID_PHONE` and nothing is sent |
-| `errors.invalid_phone`, `errors.auth_failure`, `errors.rate_limited`, `errors.server_error` | each backend failure becomes a `ContinuityError` with an allowed code |
+| `errors.invalid_phone`, `errors.auth_failure`, `errors.rate_limited`, `errors.server_error`, `errors.timeout`, `errors.connection_reset` | each backend failure becomes a `ContinuityError` with an allowed code |
 | `errors.*.no_secret_leak` | no configured secret, and not the phone number, appears in the error |
 | `errors.invalid_phone.no_duplicate_send`, `errors.auth_failure.no_duplicate_send` | a final error is not retried: at most one send request reaches the backend |
+| `errors.server_error.no_duplicate_send`, `errors.timeout.no_duplicate_send`, `errors.connection_reset.no_duplicate_send` | a send that may have gone out (5xx, lost answer, reset after sending) is not retried: at most one send request reaches the backend |
 
 You tell the kit how to drive your backend. This runs the worked example above against a fake gateway:
 
@@ -187,14 +188,18 @@ import { assertProviderConformance } from "@promisechain/continuity/testing";
 import { acmeSms } from "./acme-sms.js";
 
 export async function checkAcmeSms() {
-  let mode: "ok" | "badNumber" | "denied" | "limited" | "down" = "ok";
+  let mode: "ok" | "badNumber" | "denied" | "limited" | "down" | "timeout" | "reset" = "ok";
   let sends = 0;
   let lastText = "";
   // A fake gateway standing in for POST {url}/send.
   globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
     sends++;
     lastText = JSON.parse(init.body).text;
-    return new Response("{}", { status: { ok: 200, badNumber: 400, denied: 401, limited: 429, down: 503 }[mode] });
+    // The request arrived, then the answer was lost: the SMS may be out.
+    if (mode === "timeout") throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    if (mode === "reset") throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    const status: Record<string, number> = { ok: 200, badNumber: 400, denied: 401, limited: 429, down: 503 };
+    return new Response("{}", { status: status[mode] });
   }) as typeof fetch;
 
   const token = "gateway-token-1234";
@@ -210,6 +215,8 @@ export async function checkAcmeSms() {
       authFailure: () => void (mode = "denied"),
       rateLimited: () => void (mode = "limited"),
       serverError: () => void (mode = "down"),
+      timeout: () => void (mode = "timeout"),
+      connectionReset: () => void (mode = "reset"),
     },
   });
 }
@@ -221,7 +228,7 @@ export async function checkAcmeSms() {
 
 1. The conformance kit passes with nothing important skipped.
 2. You tried it once against the vendor's real API, with a number of your own (the kit cannot know the vendor's real error bodies). Note the date in your own docs.
-3. Retries are off or bounded, and you know what a lost response does (a possible second message).
+3. Retries are bounded, and a send is never retried after a timeout, a reset or a 5xx (a lost response can mean the message went out).
 4. Secrets come from your environment or a secret store, never from source.
 5. `prefixes` and `cost` say where it should be used.
 

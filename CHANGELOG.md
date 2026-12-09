@@ -4,6 +4,18 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+Fixes from the review of the Africa's Talking adapter (continuity PR #9).
+
+### Changed (breaking)
+- **No duplicate SMS on retry.** All four adapters (Africa's Talking, Twilio Verify, Vonage, Sinch) no longer retry a send after a timeout, a connection reset or an HTTP 5xx, since the vendor may already have sent the message. A send is retried only when it never reached the vendor (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on HTTP 429. Read-only calls (for example the Twilio service lookup) still retry transient failures; `check` calls are unchanged.
+- **Africa's Talking needs a shared store in production.** `africastalking({ sandbox: false })` now throws `INVALID_CONFIG` unless `store` declares `persistent: true`, because a code kept in one process's memory can't be checked by another instance.
+
+### Added
+- **Webhook token rotation:** `webhookAuth: { mode: "url_token", token: [newToken, oldToken] }`. Every token must be at least 16 characters; all are compared in constant time.
+- **`redactWebhookUrl(url, { secrets? })`** makes a callback URL safe to log: it redacts every `token` query value (any letter case), the last path segment, every path segment, query value or fragment holding something token-like (a run of 16+ URL-safe characters) wherever it sits, any user name or password, and the given secrets wherever they appear.
+- Twilio `60212` and Sinch `42901` (per-number limits) are final: mapped to `RATE_LIMITED` without a retry.
+- **Conformance kit:** new optional `arrange.timeout` and `arrange.connectionReset` scenarios, and `errors.server_error`, `errors.timeout` and `errors.connection_reset` now each have a `no_duplicate_send` check. A custom provider that resends after a 5xx, a timeout or a reset now fails the kit (scenarios you don't arrange are reported as skipped).
+
 ## [0.2.0] - 2026-12-09 (pre-release)
 
 The theme: **the provider is chosen by you**, with built-in defaults and room to extend.

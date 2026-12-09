@@ -89,10 +89,22 @@ describe("sinchVerification: start", () => {
     }
   });
 
-  it("retries 5xx and network errors once by default, never a 4xx; maxRetries 0 never retries", async () => {
-    const a = mockFetch([err(503, 50300), started()]);
+  it("a per-number velocity limit (42901) is final; a request-capacity 429 (42900) is retried", async () => {
+    const perNumber = mockFetch([err(429, 42901, "too quickly"), jsonRes(200, { id: "1234567890" })]);
+    await expect(sinchVerification(cfg(perNumber.fn)).start!(startReq)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(perNumber.calls).toHaveLength(1);
+    const capacity = mockFetch([err(429, 42900, "capacity"), err(429, 42900, "capacity")]);
+    await expect(sinchVerification(cfg(capacity.fn)).start!(startReq)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(capacity.calls).toHaveLength(2);
+  });
+
+  it("a send is retried only on a refused connection, never a 5xx, reset or 4xx; maxRetries 0 never retries", async () => {
+    const a = mockFetch([Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }), started()]);
     await expect(sinchVerification(cfg(a.fn)).start!(startReq)).resolves.toEqual({ ref: VID });
     expect(a.calls).toHaveLength(2);
+    const five = mockFetch([err(503, 50300), started()]);
+    await expect(sinchVerification(cfg(five.fn)).start!(startReq)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+    expect(five.calls).toHaveLength(1);
     const b = mockFetch([err(400, 40001), started()]);
     await expect(sinchVerification(cfg(b.fn)).start!(startReq)).rejects.toMatchObject({ code: "INVALID_PHONE" });
     expect(b.calls).toHaveLength(1);

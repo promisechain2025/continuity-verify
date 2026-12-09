@@ -5,7 +5,7 @@ import { SANDBOX_CODE, sandboxOutbox, type Provider } from "../src/index.js";
  * Fake vendor backends for the conformance tests: a stateful `fetch` that behaves like the real
  * service for the calls an adapter makes, and can be put into a failure mode. Never touches the network.
  */
-export type Mode = "ok" | "invalidPhone" | "authFailure" | "rateLimited" | "serverError";
+export type Mode = "ok" | "invalidPhone" | "authFailure" | "rateLimited" | "serverError" | "timeout" | "connectionReset";
 
 export interface FakeBackend {
   fetch: typeof fetch;
@@ -31,10 +31,25 @@ function make(route: (req: { method: string; url: URL; body: any; form: URLSearc
     } catch {
       body = undefined;
     }
-    return route(
-      { method: init?.method ?? "GET", url: new URL(String(input)), body, form: new URLSearchParams(raw) },
-      Object.assign(st, { sent: () => void st.count++ }),
-    );
+    // In "timeout" / "connectionReset" mode the send request arrives (and is counted), then the
+    // answer is lost. Other requests behave as in "ok" mode.
+    const lose = st.mode === "timeout" || st.mode === "connectionReset" ? st.mode : undefined;
+    const before = st.count;
+    if (lose) st.mode = "ok";
+    let res: Response;
+    try {
+      res = route(
+        { method: init?.method ?? "GET", url: new URL(String(input)), body, form: new URLSearchParams(raw) },
+        Object.assign(st, { sent: () => void st.count++ }),
+      );
+    } finally {
+      if (lose) st.mode = lose;
+    }
+    if (lose && st.count > before) {
+      if (lose === "timeout") throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) });
+    }
+    return res;
   };
   return {
     fetch: fn as unknown as typeof fetch,
