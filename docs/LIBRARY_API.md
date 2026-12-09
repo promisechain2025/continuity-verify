@@ -286,6 +286,24 @@ Any object that implements `Provider` can go in `providers: [...]`, mixed freely
 
 `@promisechain/continuity/testing` exports `runProviderConformance(provider, options)` (returns a report), `assertProviderConformance(provider, options)` (throws on failure) and `formatConformanceReport(report)`. It checks the provider's declared shape, that `start` returns a valid result and sends exactly one code, that `check` accepts the right code and rejects wrong, missing, non-numeric and unknown-reference codes, that backend failures become `ContinuityError`s with the right code, that no secret or phone number appears in an error message, and that neither a final error (bad number, bad credentials) nor a failure after the message may have gone out (5xx, timeout, connection reset) is retried into a duplicate send.
 
+### 8f. Stores for live mode
+
+Live mode needs a shared store that declares `persistent: true`. Two adapters ship with the package, both **duck-typed**, so the package still has no runtime dependencies: you pass the client you already use.
+
+| Adapter | You pass | How it works |
+|---|---|---|
+| `redisStore({ send, prefix? })` | `send(args)`, a function that runs one Redis command. ioredis: `(a) => redis.call(a[0]!, ...a.slice(1))`; node-redis v4+: `(a) => client.sendCommand(a)` | JSON values under `prefix` (default `continuity:`); TTL with `SET ... PX` (Redis time); `incr` is one Lua script (`REDIS_INCR_SCRIPT`), so the increment and its first expiry are atomic |
+| `postgresStore(client, { table? })` | anything with `query(text, params)` returning `{ rows }`, such as a `pg` `Pool` | One table `(k text primary key, v jsonb, expires_at timestamptz)`; `createTable()` once, `purgeExpired()` on a schedule. TTL uses the database clock; `incr` is one `INSERT ... ON CONFLICT DO UPDATE`. Parameters are plain strings, so any driver can bind them |
+
+**Store conformance kit.** `runStoreConformance(store, options)` from `@promisechain/continuity/testing` checks a store, built-in or your own:
+- `persistent: true`;
+- JSON round-trip, overwrite and delete, and unusual keys;
+- TTL expiry;
+- atomic `incr` under concurrency;
+- `incr` sets its TTL on the first increment only.
+
+It uses a random key prefix, waits for TTLs to pass, and cleans up after itself. CI runs both adapters against real Redis 7 and Postgres 16. Status: tested against real servers (local and CI), not load-tested.
+
 ## 9. Webhooks and events
 
 ```ts

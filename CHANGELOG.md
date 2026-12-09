@@ -4,7 +4,17 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+- **Store adapters for live mode** (roadmap R1): `redisStore({ send, prefix? })` and `postgresStore(client, { table? })`. Both are duck-typed: you pass your own Redis or Postgres client, so the package keeps zero runtime dependencies.
+  - Both declare `persistent: true`.
+  - `incr` is atomic, with its expiry set on the first increment only: a Lua script in Redis, `INSERT ... ON CONFLICT DO UPDATE` in Postgres.
+  - TTLs use the database's clock.
+  - Postgres adds `createTable()` and `purgeExpired()`.
+- **Store conformance kit:** `runStoreConformance(store, options)` in `@promisechain/continuity/testing`. It checks persistence, JSON round-trip, overwrite and delete, unusual keys, TTL expiry, atomic `incr` under concurrency, and that `incr` sets its TTL on the first increment only.
+- CI runs both adapters against real Redis 7 and Postgres 16. The test clients need no npm database drivers: a small RESP client, and `psql`.
+
+### Changed
+- `formatConformanceReport` now starts with "Conformance for" (it also formats store reports).
 
 ## [0.3.1] - 2026-12-09 (pre-release)
 

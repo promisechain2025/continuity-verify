@@ -1,6 +1,8 @@
 export { Continuity } from "./continuity.js";
 export { ContinuityError, type ErrorCode } from "./errors.js";
 export { MemoryStore, type Store } from "./store.js";
+export { redisStore, REDIS_INCR_SCRIPT, type RedisStoreOptions } from "./stores/redis.js";
+export { postgresStore, type PgQueryable, type PostgresStore, type PostgresStoreOptions } from "./stores/postgres.js";
 export { createTestClock, systemClock, type Clock, type TestClock } from "./clock.js";
 export { DEFAULT_POLICY } from "./policy.js";
 export {
