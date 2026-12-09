@@ -159,7 +159,7 @@ describe("twilioVerify: start", () => {
       expect(e.message).not.toContain(TOKEN);
       expect(e.message).not.toContain(SID);
     }
-    const m = mockFetch([twErr(400, 21608)]);
+    const m = mockFetch([twErr(403, 21608)]); // the real shape: Twilio answers HTTP 403 (seen live 2026-12-09)
     const e = (await twilioVerify(cfg(m.fn)).start!(startReq).catch((x) => x)) as ContinuityError;
     expect(e.message).toMatch(/trial/i);
   });
@@ -204,6 +204,21 @@ describe("twilioVerify: start", () => {
     const e = (await twilioVerify(cfg(timeout.fn, { maxRetries: 0 })).start!(startReq).catch((x) => x)) as ContinuityError;
     expect(e).toMatchObject({ code: "PROVIDER_ERROR" });
     expect(e.message).toMatch(/timed out/);
+  });
+
+  it("a 403 that carries a Twilio code is mapped by the code, not reported as an authentication failure", async () => {
+    const trial = mockFetch([twErr(403, 21608, "During trial, the recipient must be a verified tester.")]);
+    const e1 = (await twilioVerify(cfg(trial.fn)).start!(startReq).catch((x) => x)) as ContinuityError;
+    expect(e1).toMatchObject({ code: "INVALID_PHONE" });
+    expect(e1.message).toMatch(/trial/i);
+    expect(e1.message).not.toMatch(/authentication/i);
+    expect(trial.calls).toHaveLength(1);
+
+    const fraud = mockFetch([twErr(403, 60410, "Fraud Guard blocked this request")]);
+    const e2 = (await twilioVerify(cfg(fraud.fn)).start!(startReq).catch((x) => x)) as ContinuityError;
+    expect(e2).toMatchObject({ code: "PROVIDER_ERROR" });
+    expect(e2.message).toContain("60410");
+    expect(e2.message).not.toMatch(/authentication/i);
   });
 
   it("authentication failures are PROVIDER_ERROR and never echo credentials", async () => {
