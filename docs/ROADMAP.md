@@ -41,7 +41,7 @@ This roadmap starts from a plain question: **would we use this library ourselves
 |---|---|---|---|---|
 | S1 | G9 | Atomic attempt claim in `check` | Claude | PR #10 |
 | T1 | G5 | npm trusted publishing (OIDC) | Maintainer (npm side), Claude (workflow) | proposed, deadline-driven |
-| H1 | G5, G6 | 0.3.2 hardening: R4, the `package.json` export, the "reply NO" veto covering every held claim, a TTL for the provisional binding record | Grok (R4), Claude (rest) | proposed |
+| H1 | G5, G6 | 0.3.2 hardening: R4, the `package.json` export, the "reply NO" veto covering every held claim, a TTL for the provisional binding record | Grok (all of it), Claude (review) | proposed |
 | R5 | G1 | Live test of each built-in adapter, recorded in the docs | Maintainer (accounts), Claude (runs and fixes) | Twilio done |
 | R1 | G4 | Store adapters for Redis and Postgres, and a store conformance kit | Claude | PR #9 |
 | R2 | G6 | Commit a held claim at `holdUntil` without a second `check` (redesigned below) | Claude (design), Grok (review) | proposed |
@@ -73,6 +73,7 @@ This roadmap starts from a plain question: **would we use this library ourselves
 - **`package.json` export:** add `"./package.json"` to `exports`.
 - **"Reply NO" veto:** today it vetoes only the latest held claim. It should veto every held claim on the number.
 - **Provisional binding TTL:** the `prov:` record is written with no TTL. Give it one, at least the hold length plus the grace.
+- **Order with R2:** R2 replaces the `prov:` record with the `pending:` record. H1 lands first as a small, releasable fix; R2 then keeps its veto and TTL behaviour and moves it onto the new record.
 
 ### R5. Live tests (G1)
 - One recorded live run per adapter: start, check the right code, check a wrong code, and the error mapping for a refused number. Results go in `CUSTOM_PROVIDERS.md`, with the date.
