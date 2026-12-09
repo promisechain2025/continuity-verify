@@ -8,7 +8,7 @@ const PHONE = "+15102393636";
 function demo() {
   const clock = createTestClock();
   const store = new MemoryStore(clock);
-  const v = new Continuity({ clock, store, providers: [{ name: "twilio", accountSid: "AC_x", authToken: "x", verifySid: "VA_x" }] });
+  const v = new Continuity({ mode: "sandbox", clock, store, providers: [{ name: "twilio", accountSid: "AC_x", authToken: "x", verifySid: "VA_x" }] });
   const run = async (opts: Record<string, unknown>) => {
     const s = await v.start(PHONE, { appId: "demo", ...opts } as any);
     const r = await v.check(s.id, s.next.type === "enter_code" ? { code: SANDBOX_CODE } : {});
@@ -31,7 +31,8 @@ describe("a held first verification still counts as the binding for later verifi
     expect(b.r.riskCaps.level).toBe("reduced");
 
     const c = await run({ context: { purpose: "new_device", accountId: "yosief" }, device: { keyHash: "devB" } });
-    expect(c.r.hold).toMatchObject({ active: true, reasons: ["new_binding", "weak_first_proof"], clearedBy: ["existing_device", "wait"] });
+    // The first claim is itself still held, so it doesn't count as "the existing device": only time clears this.
+    expect(c.r.hold).toMatchObject({ active: true, reasons: ["new_binding", "weak_first_proof"], clearedBy: ["wait"] });
     expect(c.r.hold.until!.getTime() - clock.now()).toBe(72 * H);
     expect(c.r.riskCaps.level).toBe("reversible_only");
 
@@ -41,14 +42,19 @@ describe("a held first verification still counts as the binding for later verifi
     expect(d.r.riskCaps.level).toBe("reversible_only");
   });
 
-  it("the owner on the first device can clear the new device's hold early", async () => {
-    const { run, v } = demo();
-    await run({ context: { purpose: "signup", accountId: "yosief" }, device: { keyHash: "devA" } });
+  it("a still-held first claim can't clear or reject another claim; once committed, its device can", async () => {
+    const { run, v, clock } = demo();
+    const a = await run({ context: { purpose: "signup", accountId: "yosief" }, device: { keyHash: "devA" } });
     const c = await run({ context: { purpose: "new_device", accountId: "yosief" }, device: { keyHash: "devB" } });
-    const wrong = await v.check(c.id, { existingDeviceApproved: true, deviceKeyHash: "devB" });
-    expect(wrong.hold.active).toBe(true);
-    const ok = await v.check(c.id, { existingDeviceApproved: true, deviceKeyHash: "devA" });
-    expect(ok.hold.active).toBe(false);
+    expect((await v.check(c.id, { existingDeviceApproved: true, deviceKeyHash: "devA" })).hold.active).toBe(true);
+    expect((await v.check(c.id, { existingDeviceRejected: true, deviceKeyHash: "devA" })).vetoed).toBeUndefined();
+
+    clock.advance("25h");
+    expect((await v.check(a.id)).hold.active).toBe(false); // devA's binding is committed
+    const d = await run({ context: { purpose: "new_device", accountId: "yosief" }, device: { keyHash: "devD" } });
+    expect(d.r.hold.clearedBy).toEqual(["existing_device", "wait"]);
+    expect((await v.check(d.id, { existingDeviceApproved: true, deviceKeyHash: "devD" })).hold.active).toBe(true);
+    expect((await v.check(d.id, { existingDeviceApproved: true, deviceKeyHash: "devA" })).hold.active).toBe(false);
   });
 
   it("a later held claim does not replace the first claim", async () => {
@@ -75,7 +81,7 @@ describe("a held first verification still counts as the binding for later verifi
   it("a 'reply NO' veto of the first claim drops it, so the next verification is a fresh signup", async () => {
     const clock = createTestClock();
     const store = new MemoryStore(clock);
-    const v = new Continuity({ clock, store, providers: [fakeSms()] });
+    const v = new Continuity({ mode: "sandbox", clock, store, providers: [fakeSms()] });
     const a = await v.start(PHONE, { appId: "demo", context: { accountId: "yosief" }, device: { keyHash: "devA" } });
     expect((await v.check(a.id, { code: SANDBOX_CODE })).hold.reasons).toEqual(["weak_first_proof"]);
     const res = await v.webhook({ provider: "fakeSms", body: { type: "message", channel: "sms", from: PHONE, text: "NO" } });

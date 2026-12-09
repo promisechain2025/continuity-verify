@@ -11,7 +11,7 @@ export class PersistentTestStore extends MemoryStore {
 export function make(opts: ContinuityOptions = {}) {
   const clock = createTestClock();
   const store = new MemoryStore(clock);
-  const v = new Continuity({ clock, store, ...opts });
+  const v = new Continuity({ clock, store, ...(opts.providers ? { mode: "sandbox" as const } : {}), ...opts });
   const events: Array<{ name: string; e: unknown }> = [];
   for (const name of ["hold.started", "hold.cleared", "veto.received", "breaker.tripped"] as const) {
     v.on(name, (e) => events.push({ name, e }));

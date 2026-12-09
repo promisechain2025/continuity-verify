@@ -305,6 +305,10 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
   } else if (auth.mode !== "insecure_none") {
     throw bad('webhookAuth.mode must be "url_token", "ip_allowlist" or "insecure_none"');
   }
+  if (!cfg.sandbox && auth.mode === "insecure_none") {
+    // Anyone who can reach the callback URL could forge a proof or a "NO": never in production.
+    throw bad('webhookAuth.mode "insecure_none" is for the AT sandbox only; use url_token or ip_allowlist');
+  }
   if (!cfg.sandbox && (!cfg.store || cfg.store.persistent !== true)) {
     throw bad(
       "sandbox: false needs a shared store that declares persistent: true (for example the router's live store); a code kept in one process's memory can't be checked by another instance",

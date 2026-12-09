@@ -16,7 +16,7 @@ A developer swaps SMS verification for the v2.4 router in **two calls, the same 
 
 | Call | What it does | Twilio Verify equivalent |
 |---|---|---|
-| `new Continuity({ providers, policy?, store?, mode?, clock?, hmacKey? })` | Creates the router. Runs in **sandbox** by default. Live needs `mode: "live"`, an `hmacKey` (32+ bytes), a shared `store` that declares `persistent: true` (`MemoryStore` is refused) and real providers | `Twilio(sid, token).verify.v2.services(SID)` |
+| `new Continuity({ providers, policy?, store?, mode?, clock?, hmacKey? })` | Creates the router. Runs in **sandbox** when given no providers; with providers, `mode` is required. Live needs `mode: "live"`, an `hmacKey` (32+ bytes), a shared `store` that declares `persistent: true` (`MemoryStore` is refused) and implements `incr` atomically across instances, and real providers | `Twilio(sid, token).verify.v2.services(SID)` |
 | `v.start(phone, { appId?, context?, device?, exclude? })` | Picks the best available proof for this number and device and starts it | `verifications.create({ to, channel })` |
 | `v.check(id, proof?)` | Confirms the proof (typed code, silent result, inbound message). Returns verified, SIM status, hold, caps. Called again later it reports whether a hold has ended; `{ existingDeviceApproved: true, deviceKeyHash }` clears it at once, **only if `deviceKeyHash` is the key of the device bound before this verification**; `{ existingDeviceRejected: true, deviceKeyHash }` with that key vetoes it | `verificationChecks.create({ to, code })` |
 | `v.on(event, handler)` | Events for holds, vetoes and risk changes | none |
@@ -32,6 +32,7 @@ That's five Phase 1 calls. Everything else is data in and data out.
 import { Continuity } from "@promisechain/continuity";
 
 const v = new Continuity({
+  mode: "sandbox", // required with providers; "live" in production
   providers: [{ name: "twilio", accountSid, authToken, verifySid }], // add a local route later
 });
 
@@ -68,7 +69,8 @@ const r = await v.check(s.id, { code: userTypedCode });
 { verified, method, simEpochStatus, hold, riskCaps }
 ```
 
-- **`verified`**: did this check prove possession? It can be `false` with `pending: true` if the user hasn't acted yet (reverse flows).
+- **`verified`**: did this check prove possession? It can be `false` with `pending: true` if the user hasn't acted yet (reverse flows), or while a parallel call is finishing the same verification: check again.
+- **`vetoed`**: `true` once the number replied NO or the existing device rejected the claim. The binding is dropped and the claim must not be trusted.
 - **`simEpochStatus`**: `unchanged` | `changed` | `unknown`. `unknown` means no lookup coverage; it is **not** "safe".
 - **`hold`**: `{ active, reason, reasons, until, clearedBy }`. Reasons, most severe first: `sim_changed`, `reuse_after_epoch`, `new_binding`, `device_unknown`, `weak_first_proof`. `clearedBy`: `existing_device` (only with the bound device's key), `wait`. Hold lengths: epoch reasons (`sim_changed`, `reuse_after_epoch`, `new_binding`) **72 h**; `device_unknown` and `weak_first_proof` **24 h**. Roaming is not a hold: it appears in `riskCaps.because`.
 - **`riskCaps`**: the F7 damage caps the app should apply now: `{ level: "normal" | "reduced" | "reversible_only", allowNewPayee: bool, allowCredentialChange: bool, dailyValue?, currency?, because: string[] }`. `reversible_only` during an epoch hold; `reduced` during a weak hold, when the SIM can't be checked (`sim_unchecked`, invariant 4) or when roaming (`roaming`).
@@ -81,13 +83,13 @@ const r = await v.check(s.id, { code: userTypedCode });
 |---|---|---|
 | First-proof ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code last | `allowMethods` |
 | SIM-swap lookup | Run where a provider offers it. Cached 1 h for low-value signups only, never for new device or step-up. A lookup error means `unknown`, never `unchanged`. `"required"` makes a missing or failed lookup an error (`LOOKUP_UNAVAILABLE`) | `simSwapLookup`, `lookupCacheMinutes` |
-| Weak-proof hold | **24 h**, `reduced` caps: after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call) unless the bound device of the same account proves the number again. Every held claim gets one "reply NO" notice; a NO or "not me" vetoes every claim still held on the number | `holdHours`, `notice` |
+| Weak-proof hold | **24 h**, `reduced` caps: after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call) unless the bound device of the same account proves the number again. Every held claim gets one "reply NO" notice where a provider can send it (`policy.notice`; otherwise listen for `hold.started`), and a bare NO ("no", "n", "nope", "not me", any case or punctuation) vetoes every claim still held on the number | `holdHours`, `notice` |
 | Epoch hold | **72 h**, `reversible_only` caps: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or is omitted against) the bound one. Only the bound device clears it early | `epochHoldHours` |
 | Device-unknown hold | **24 h**, `reduced` caps: a bound number re-verified when the binding has no device key | `holdHours` |
 | No downgrade | An account never gets a weaker proof than its strongest one (`DOWNGRADE_REFUSED`); a code is never accepted in place of a reverse or silent proof | `context.strongestFactor` |
 | No change over an unchecked path | Where the SIM can't be checked: `reduced` caps, no new payee, no credential change | — |
 | Roaming rule | A network change is a hold only within the home MCC, or when the lookup agrees; otherwise it only lowers the caps. Needs a lookup that returns `networkCode` | — |
-| Pumping budget | 200 SMS codes per prefix (`+` and 6 digits) per UTC day; a tripped prefix moves to a reverse flow, and never refuses while a reverse flow exists. Counts SMS codes only, reserved with the store's atomic `incr` before each send; a failed send keeps its reservation. One missed-call verification in flight per number | `smsBudgetPerPrefixPerDay`, `prefixDigits` |
+| Pumping budget | 200 SMS codes per prefix (`+` and 6 digits) per UTC day; a tripped prefix moves to a reverse flow, and never refuses while a reverse flow exists. Counts SMS codes and notices, reserved with the store's atomic `incr` before each send. A send the provider refused outright (`INVALID_PHONE`, `RATE_LIMITED`) is refunded; any other failed send keeps its reservation. One missed-call verification in flight per number | `smsBudgetPerPrefixPerDay`, `prefixDigits` |
 | Limits | 10-minute expiry (a reverse proof that arrived in time has 5 more minutes to be checked); 5 checks; 5 starts per number per hour | `expiryMinutes`, `maxAttempts`, `maxStartsPerNumberPerHour` |
 | Signup-only | See §7 | — |
 
@@ -188,7 +190,7 @@ const v = new Continuity({
   - **The token is a secret inside a URL**, so access logs, proxies and error trackers can record it. Log `redactWebhookUrl(url, { secrets: [token] })` instead of the raw URL. It replaces every `token` query value (any letter case), the last path segment, every path segment, query value or fragment that contains something token-like (a run of 16 or more of `A-Z a-z 0-9 _ -`, wherever it sits) and any user name or password with `[redacted]`, and also redacts the accepted tokens exactly wherever else they appear (needed only for a token with other characters). Keep the token out of request logs at your proxy as well.
   - **Rotation:** pass `token: [newToken, oldToken]`, change the URL in the AT dashboard, then drop the old token once callbacks arrive on the new one.
 - `ip_allowlist`: pass the socket's peer address as `remoteIp`. AT does not publish callback IP ranges, so get them from AT. Don't trust `X-Forwarded-For` unless your own proxy sets it.
-- `insecure_none`: accepts anything; only for a sandbox behind a tunnel you control.
+- `insecure_none`: accepts anything; only with `sandbox: true` (refused otherwise), for a sandbox behind a tunnel you control.
 
 A rejected callback throws `ContinuityError("PROVIDER_ERROR")` from `v.webhook`, so it can never prove a number or veto a hold. Serve callbacks over HTTPS only.
 
@@ -310,10 +312,11 @@ All errors are `ContinuityError` with a stable `code`, never a raw provider erro
 | `NO_PROVIDER_FOR_ROUTE` | no configured provider can reach this number; **no silent SMS fallback** |
 | `EXPIRED` | verification too old (default 10 minutes) |
 | `TOO_MANY_ATTEMPTS` | 5 checks per verification by default |
-| `RATE_LIMITED` | more than 5 starts for one number in an hour; `retryAfter` given |
+| `RATE_LIMITED` | more than 5 starts for one number in an hour, a missed-call verification already in flight for the number (when no other method is available), or the provider's own limit; `retryAfter` given where known |
 | `BREAKER_OPEN` | SMS budget for the prefix is spent today and no reverse flow is configured |
 | `RECOVERY_NOT_SUPPORTED` | signup-only rule (§7) |
-| `INVALID_CONFIG` | live mode without `hmacKey`, a persistent store or real providers; a sandbox-only provider in live mode; unknown provider name; invalid policy value |
+| `INVALID_CONFIG` | a `mode` other than `"sandbox"` or `"live"`; providers passed without a `mode`; live mode without `hmacKey`, a persistent store or real providers; a sandbox-only provider in live mode; unknown provider name; invalid policy value |
+| `INVALID_INPUT` | `appId` over 128 characters, `accountId` or a device key hash over 256, `code` over 16, `token` over 512, `id` over 64, or any of them empty, with control characters or with lone surrogates |
 | `LOOKUP_UNAVAILABLE` | `policy.simSwapLookup` is `"required"` and no lookup can answer (or it failed); nothing is finalised, and the app can retry |
 | `DOWNGRADE_REFUSED` | the account holds a stronger factor than any phone proof available here |
 | `PROOF_MISMATCH` | a code for a non-code method, or a reverse flow checked from another device |
@@ -395,9 +398,11 @@ Once a number is bound in an app:
 | A SIM change (any of the above) | `sim_changed` (or `reuse_after_epoch`) added | 72 h | `reversible_only` |
 
 Other hold facts:
-- **Weak first proof** (SMS or WhatsApp code; MO-SMS or missed call that no lookup confirms; reverse WhatsApp on a value-bearing signup that no lookup confirms): `weak_first_proof`, 24 h, `reduced`.
-- **Clearing early:** `check(id, { existingDeviceApproved: true, deviceKeyHash })` clears a hold only when `deviceKeyHash` is the key of the device bound **before** this verification. A fresh signup has no existing device, so `clearedBy` is `["wait"]`.
-- **Veto:** a "NO" reply to the notice vetoes a hold. The veto is accepted until `holdUntil`, so it also works during a 72 h hold.
+- **Weak first proof** (SMS or WhatsApp code, reverse WhatsApp, MO-SMS or missed call, whatever a lookup says), unless the device of the committed binding, for the same account, proves the number again: `weak_first_proof`, 24 h, `reduced`. A prefilled message or a call can be phished and caller ID can be spoofed.
+- **Provisional bindings never relax a hold:** a claim made while the number's first binding is still provisional is held, even from the same device, at least until the provisional claim's own hold ends; only waiting clears it, and the provisional device can neither approve nor reject it. A claim from a new or unknown device never inherits the bound account.
+- **Clearing early:** `check(id, { existingDeviceApproved: true, deviceKeyHash })` clears a hold only when `deviceKeyHash` is the key of the device of the **committed** binding before this verification. A fresh signup has no existing device, so `clearedBy` is `["wait"]`.
+- **Rejecting:** `check(id, { existingDeviceRejected: true, deviceKeyHash })` with that same key vetoes the claim, until `holdUntil`.
+- **Veto:** a bare "NO" reply vetoes every claim still held on the number. The veto is accepted until `holdUntil`, so it also works during a 72 h hold. Clearing and vetoing are settled once per verification (`settle:<id>`): whichever comes first wins, and the other changes nothing.
 - **Expiry:** a verification expires 10 minutes after `start`. A reverse proof that arrived in time can still be checked for 5 more minutes. Expired and failed records are purged with their sealed number.
 
 **Limit, stated plainly:** `deviceKeyHash` is supplied by the app's server. The library compares it but cannot verify the device's signature. A client SDK or attestation check is v1.

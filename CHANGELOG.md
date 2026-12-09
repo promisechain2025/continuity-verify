@@ -4,20 +4,49 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+Planned as **0.4.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). See *Upgrading from 0.3* below.
+
+### Breaking
+- **Providers need an explicit `mode`.** `new Continuity({ providers: [...] })` with no `mode` now throws `INVALID_CONFIG`, for plain provider configs too (`{ name: "twilio", ... }`), which used to run the simulator where `000000` verifies any number. Pass `mode: "sandbox"` to test and `mode: "live"` in production. With no providers, no `mode` is still the sandbox.
+- **A first reverse proof is held.** MO-SMS, a missed call and reverse WhatsApp now get `weak_first_proof`, `reduced` caps and a notice for 24 h, like codes. The binding commits when the hold ends.
+- **A claim against a provisional binding is held until it can be trusted.** While a number's first binding is still held, a second claim (even from the same device) is held at least until the first one's hold ends, and only waiting clears it (`clearedBy: ["wait"]`). The first claim's device is not an "existing device" that can approve or reject it.
+- **`reuse` with an `accountId` needs a binding of that account**, and a claim from a new or unknown device never inherits the bound account.
+- **Reuse no longer renews itself.** The reuse window counts from the last phone proof, not the last reuse.
+- **Only a bare NO vetoes.** "no", "n", "nope" and "not me", in any case, with punctuation, quotes or full-width forms. Replies such as "No, it was me" or "No problem" no longer veto (a pre-release build briefly accepted them).
+- **Unreadable SIM-change answers are `unknown`, not `unchanged`**, so they no longer skip the SIM-change hold.
+- **A provider `check` must answer `ok: true`** to verify; any other truthy value is a failure.
+- **Input limits.** `start` and `check` refuse with the new error code `INVALID_INPUT` an `appId` over 128 characters, an `accountId` or device key hash over 256, a `code` over 16, a `token` over 512 or an `id` over 64, and any of these if empty, containing control characters or containing lone surrogates.
+- **Africa's Talking:** `sandbox: true` is `sandboxOnly` (refused in live mode), and `webhookAuth: { mode: "insecure_none" }` is refused unless `sandbox: true`.
+- **Notices name the app only if `appId` is a plain short name** (letters, digits, space, `.`, `_`, `-`, up to 32 characters), and say "sign up" or "verify your number" by purpose.
+- **Missed-call `RATE_LIMITED` `retryAfter`** is now the length of the lock (expiry plus grace), not the expiry alone.
+
 ### Security
-From an adversarial review on 2026-12-09 (three independent reviewer agents). Each fix has a regression test in `test/adversarial.test.ts` that fails on 0.3.2. Affects 0.3.2 and earlier.
-- **A new device could take over a bound number with no notice and no veto.** The "reply NO" notice and veto were set up only for weak first proofs, so a `new_binding` or `sim_changed` hold had neither, and the existing device could approve a claim but not reject it. Once the hold ended, the claim also inherited the bound account. Now every held claim gets a notice and a veto, `check(id, { existingDeviceRejected: true, deviceKeyHash })` from the device bound before vetoes the claim, a claim from a new device never inherits the bound account, and `reuse` with an `accountId` requires a binding of that account.
-- **A phished or spoofed reverse proof was not held.** Reverse WhatsApp (when not value-bearing), and MO-SMS or a missed call that a lookup called "unchanged", gave a verification with no hold. A prefilled message or a call can be phished and caller ID can be spoofed, and a SIM lookup can't tell. Reverse proofs are now held 24 h like codes, unless the bound device of the same account proves the number again. **Behaviour change:** a first reverse proof now has `weak_first_proof` and `reduced` caps for 24 h, and its binding commits when the hold ends.
-- **Missed calls could prove another verification.** A call carries only the caller's number, and the last missed-call start for a number won it. Now one missed-call verification can be in flight per number; a later start uses another method, or gets `RATE_LIMITED`.
-- **The pumping breaker could be overrun by parallel starts.** It read the counter, sent, and counted afterwards: with a budget of 10, 200 parallel starts sent 200 SMS. Each SMS is now reserved with `incr` before it is sent. A failed send keeps its reservation.
-- **A slow wrong-code check could turn a finished verification back into a pending one**, losing its veto. Writes from `check` no longer overwrite a record that a parallel call has finalized or closed. This narrows the window to one read and one write; it is not a compare-and-set.
-- **Clearing one hold removed the veto of every other claim on the number.** Each held claim now has its own veto slot, and a NO vetoes every claim still held on the number. "No.", "no, it wasn't me" and "not me" also count.
+From two adversarial review rounds on 2026-12-09 (six reviewer agents and an external reviewer). Each fix has a regression test in `test/adversarial.test.ts` or `test/adversarial-r2.test.ts` that fails on the code before it. Affects 0.3.2 and earlier.
+- **A new device could take over a bound number with no notice and no veto.** The "reply NO" notice and veto were set up only for weak first proofs, so a `new_binding` or `sim_changed` hold had neither, and the existing device could approve a claim but not reject it. Once the hold ended, the claim also inherited the bound account. Now every held claim gets a veto (and a notice when `policy.notice` is on), `check(id, { existingDeviceRejected: true, deviceKeyHash })` from the device bound before vetoes the claim while it is held, a claim from a new or unknown device never inherits the bound account, and `reuse` with an `accountId` requires a binding of that account.
+- **A provisional binding let its claimant skip their own hold.** A second phished proof from the same device was treated as the "same device" and got no hold, normal caps and a committed binding a NO could not undo; its key could also approve its own claim or reject the real owner's. Provisional bindings now never relax a hold (see Breaking).
+- **A phished or spoofed reverse proof was not held.** A prefilled message or a call can be phished, caller ID can be spoofed, and a SIM lookup can't tell. Reverse proofs are now held (see Breaking).
+- **Missed calls could prove another verification.** A call carries only the caller's number, and the last missed-call start for a number won it. Now one missed-call verification can be in flight per number; a later start uses another method, or gets `RATE_LIMITED`. This lets anyone who knows a number delay missed-call verification for it; configure another method as a fallback.
+- **The pumping breaker could be overrun or burned.** It read the counter, sent, and counted afterwards: with a budget of 10, 200 parallel starts sent 200 SMS. Each SMS is now reserved with `incr` before it is sent; notices count too. A send the provider refused outright (`INVALID_PHONE`, `RATE_LIMITED`) is refunded, so bad numbers can't close a prefix for real users; any other failure keeps its reservation. `breaker.tripped` fires once per prefix per day across instances.
+- **Writes could land on a finished verification.** A slow wrong-code check could turn a final record back into a pending one and lose its veto. Terminal records are now written once under their own key (`end:<id>`), behind a fence (`fin:<id>`) taken with `incr`; a late in-flight write can no longer hide them.
+- **A failed finalize wedged the verification.** If a lookup or store call threw while finalizing, its fences stayed behind: the verification never finished, and the number looked claimed. They are now released on failure.
+- **A NO and an approval could both win.** A NO reported as handled could be overwritten by a parallel existing-device approval that committed the binding. Clearing and vetoing now take one fence (`settle:<id>`); the first one wins and the other changes nothing.
+- **Clearing one hold removed the veto of every other claim on the number.** Each held claim now has its own veto slot, registered before the record is saved, and a NO vetoes every claim still held on the number. Slots written by 0.3 (`veto:<hash>`) are still read.
 - **Parallel first claims on an unbound number were both treated as first.** The first claim is now taken with `incr`; a racing claim is held as `new_binding`.
 - **Parallel checks of a proved verification each ran a lookup and sent a notice.** Only one call finalizes; the others report the stored record, with `pending: true` while it finishes.
-- **An unknown or missing `mode` ran the sandbox.** `mode` must be `"sandbox"` or `"live"`, and a real provider without a mode is refused (`INVALID_CONFIG`).
-- **The Africa's Talking sandbox endpoint was accepted in live mode.** `africastalking({ sandbox: true })` is now `sandboxOnly`.
+- **An unknown or missing `mode` ran the sandbox** (see Breaking).
+- **Africa's Talking accepted its sandbox endpoint and unauthenticated callbacks in live mode** (see Breaking).
 - **A provider's own attempt limit (`TOO_MANY_ATTEMPTS`) did not close the verification**, so later checks kept calling the provider. It now closes it.
-- **Committing a held binding restarted the reuse window.** The commit now keeps the time of the verification itself.
+- **Committing a held binding restarted the reuse window, and reuse renewed itself.** Both now keep the time of the last phone proof.
+- **The notice could carry attacker-chosen text** through `appId`. Only a plain short name is shown.
+
+### Upgrading from 0.3
+- Add `mode: "sandbox"` or `mode: "live"` wherever you pass `providers`.
+- Expect a 24 h `weak_first_proof` hold (`reduced` caps) on first reverse proofs, and `clearedBy: ["wait"]` on a second claim made while the first is still held. Apps that granted full access on a reverse proof should follow `riskCaps`.
+- Handle `INVALID_INPUT` from `start` and `check`.
+- If you use Africa's Talking with `sandbox: false`, use `webhookAuth` `url_token` or `ip_allowlist`.
+- Your store must implement `incr` atomically across instances (it already had to for rate limits); fences and the breaker rely on it.
+- Records written by 0.3 keep working: in-flight records are still read from `ver:<id>`, and 0.3 veto slots are honoured until they expire.
+- Providers without `sendNotice` (Twilio Verify, Vonage, Sinch) send no notice: listen for `hold.started` and notify the user yourself, by email or push.
 
 ### Not fixed here (tracked)
 - E.164 canonicalisation (trunk-zero variants are separate numbers), a global daily SMS cap, Twilio `verifySid` across instances, provider error mapping and packaging items, and the store adapter findings on #9.

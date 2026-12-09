@@ -299,12 +299,12 @@ describe("R1 new binding and reuse", () => {
 describe("roaming rule", () => {
   async function bindThenCheck(networkLater: string) {
     let net = "63902";
-    const { v } = make({
+    const { v, clock } = make({
       providers: [fakeWhatsApp(), fakeLookup({ answer: () => ({ lastSimChangeAt: null, networkCode: net }) })],
     });
     const a = await v.start(KE, { device: { keyHash: "d" } , context: { accountId: "a1" } });
     await v.sandbox.complete(a.id);
-    await v.check(a.id, { deviceKeyHash: "d" });
+    await commitFirst(v, clock, a.id, { deviceKeyHash: "d" });
     net = networkLater;
     const b = await v.start(KE, { device: { keyHash: "d" }, context: { purpose: "step_up", accountId: "a1" }, exclude: ["reuse"] });
     await v.sandbox.complete(b.id);

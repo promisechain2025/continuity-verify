@@ -520,6 +520,25 @@ describe("africastalking through the router", () => {
     ).toThrow(/sandbox-only/);
   });
 
+  it("live mode runs AT production (sandbox: false) end to end: code, notice, NO", async () => {
+    const m = mockFetch([atJson(101), atJson(101)]);
+    const clock = createTestClock();
+    const store = new PersistentTestStore(clock);
+    const at = africastalking(cfg(m.fn, { sandbox: false, username: "myapp", store, shortCode: "20880" }));
+    expect(at.sandboxOnly).toBe(false);
+    const v = new Continuity({ mode: "live", clock, store, hmacKey: "k".repeat(32), providers: [at] });
+    const s = await v.start(KE, { appId: "Wallet", exclude: ["mo_sms"] });
+    expect(s.method).toBe("sms_code");
+    expect(m.calls[0]!.url).not.toContain("sandbox");
+    const r = await v.check(s.id, { code: sentCode(m.calls[0]!) });
+    expect(r.verified).toBe(true);
+    expect(r.hold.reason).toBe("weak_first_proof");
+    expect(m.calls[1]!.body.get("message")).toBe("Your number was just used to sign up for Wallet. Not you? Reply NO.");
+    const w = await v.webhook({ provider: "africastalking", url: hookUrl, body: { from: KE, text: "NO", to: "20880" } });
+    expect(w).toMatchObject({ handled: true, event: "veto", id: s.id });
+    expect((await v.check(s.id)).vetoed).toBe(true);
+  });
+
   it("a provider failure never falls back to a weaker method", async () => {
     const m = mockFetch([new Response("", { status: 500 }), new Response("", { status: 500 }), new Response("", { status: 500 })]);
     const clock = createTestClock();
@@ -539,7 +558,7 @@ describe("africastalking through the router", () => {
 
   it("a plain { name: 'africastalking' } config in sandbox is still simulated (no network)", async () => {
     const clock = createTestClock();
-    const v = new Continuity({ clock, store: new MemoryStore(clock), providers: [{ name: "africastalking" }, fakeWhatsApp()] });
+    const v = new Continuity({ mode: "sandbox", clock, store: new MemoryStore(clock), providers: [{ name: "africastalking" }, fakeWhatsApp()] });
     const s = await v.start(KE);
     expect(s.id).toMatch(/^ver_/);
   });

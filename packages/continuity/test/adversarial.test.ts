@@ -238,7 +238,7 @@ describe("F6: one claim ending never removes another claim's veto", () => {
     expect((await v.check(b.id)).vetoed).toBe(true);
   });
 
-  it.each(["No.", "no, it wasn't me", "Not me"])("%j is a veto", async (text) => {
+  it.each(["No.", "NO", "n", "Not me", "\uFF2E\uFF2F", "\u200BNO", '"no"', "nope!"])("%j is a veto", async (text) => {
     const { v } = mk([fakeSms(), fakeLookup()]);
     const s = await v.start(KE);
     await v.check(s.id, { code: "000000" });
