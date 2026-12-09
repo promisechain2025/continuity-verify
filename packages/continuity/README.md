@@ -20,10 +20,10 @@ git clone https://github.com/promisechain2025/continuity-verify.git
 cd continuity-verify/packages/continuity
 npm ci
 npm run build
-npm pack            # creates promisechain-continuity-0.2.0.tgz
+npm pack            # creates promisechain-continuity-0.3.0.tgz
 ```
 
-Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.2.0.tgz`.
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.3.0.tgz`.
 
 </details>
 

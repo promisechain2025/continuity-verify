@@ -4,17 +4,27 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
-Fixes from the review of the Africa's Talking adapter (continuity PR #9).
+Nothing yet.
 
-### Changed (breaking)
-- **No duplicate SMS on retry.** All four adapters (Africa's Talking, Twilio Verify, Vonage, Sinch) no longer retry a send after a timeout, a connection reset or an HTTP 5xx, since the vendor may already have sent the message. A send is retried only when it never reached the vendor (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on HTTP 429. Read-only calls (for example the Twilio service lookup) still retry transient failures; `check` calls are unchanged.
-- **Africa's Talking needs a shared store in production.** `africastalking({ sandbox: false })` now throws `INVALID_CONFIG` unless `store` declares `persistent: true`, because a code kept in one process's memory can't be checked by another instance.
+## [0.3.0] - 2026-12-09 (pre-release)
+
+Fixes from the review of the Africa's Talking adapter (continuity PR #9), merged through continuity-verify PR #3.
+
+### Breaking changes
+1. **Send retries are narrowed: no duplicate SMS.** All four adapters (Africa's Talking, Twilio Verify, Vonage, Sinch) no longer retry a send after a timeout, a connection reset or an HTTP 5xx, since the vendor may already have sent the message. A send is retried only when it never reached the vendor (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on HTTP 429. A caller that relied on the old retry now sees a `PROVIDER_ERROR` and can start again. Read-only calls (for example the Twilio service lookup) still retry transient failures; `check` calls are unchanged. The "never reached the vendor" test walks the whole error `cause` chain and every `AggregateError` entry, and any reset, timeout or unknown code anywhere in it counts as possibly sent.
+2. **Africa's Talking needs a shared store in production.** `africastalking({ sandbox: false })` now throws `INVALID_CONFIG` unless `store` declares `persistent: true`, because a code kept in one process's memory can't be checked by another instance.
+3. **Conformance kit is stricter.** `errors.server_error` and the new `errors.timeout` and `errors.connection_reset` checks now also require at most one send request. A custom provider that resends after a 5xx, a timeout or a reset fails the kit; scenarios you don't arrange are reported as skipped.
+
+### Changed (compatible)
+- **`webhookAuth.token` also accepts a list**, for rotation: `webhookAuth: { mode: "url_token", token: [newToken, oldToken] }`. A single string still works, so this is not breaking. Every token must be at least 16 characters; all are compared in constant time.
+- Twilio `60212` and Sinch `42901` (per-number limits, HTTP 429) are final: mapped to `RATE_LIMITED` without a retry.
 
 ### Added
-- **Webhook token rotation:** `webhookAuth: { mode: "url_token", token: [newToken, oldToken] }`. Every token must be at least 16 characters; all are compared in constant time.
 - **`redactWebhookUrl(url, { secrets? })`** makes a callback URL safe to log: it redacts every `token` query value (any letter case), the last path segment, every path segment, query value or fragment holding something token-like (a run of 16+ URL-safe characters) wherever it sits, any user name or password, and the given secrets wherever they appear.
-- Twilio `60212` and Sinch `42901` (per-number limits) are final: mapped to `RATE_LIMITED` without a retry.
-- **Conformance kit:** new optional `arrange.timeout` and `arrange.connectionReset` scenarios, and `errors.server_error`, `errors.timeout` and `errors.connection_reset` now each have a `no_duplicate_send` check. A custom provider that resends after a 5xx, a timeout or a reset now fails the kit (scenarios you don't arrange are reported as skipped).
+- **Conformance kit:** new optional `arrange.timeout` and `arrange.connectionReset` scenarios.
+
+### Known follow-up
+- The pumping breaker counts only successful `sms_code` starts, so an ambiguous send failure (timeout, reset, 5xx) that did send an SMS is not counted.
 
 ## [0.2.0] - 2026-12-09 (pre-release)
 
