@@ -206,7 +206,11 @@ function makeClient(
 /** Throws the library error for a failed Twilio response. */
 function throwFor(r: { status: number; err?: { code?: number; message?: string } }): never {
   const { code, message } = r.err ?? {};
-  if (r.status === 401 || r.status === 403 || code === 20003) {
+  // Twilio uses HTTP 403 for more than bad credentials: a trial account sending to an
+  // unverified number answers 403 with code 21608 (seen live). So only a 401, code 20003,
+  // or a 403 that carries no Twilio code is an authentication failure; any other code is
+  // mapped (or reported) by its own meaning.
+  if (r.status === 401 || code === 20003 || (r.status === 403 && code === undefined)) {
     throw twilioError("PROVIDER_ERROR", "authentication failed (check the Account SID and Auth Token)");
   }
   if (code !== undefined && INVALID_PHONE_CODES[code]) throw twilioError("INVALID_PHONE", `${INVALID_PHONE_CODES[code]} (Twilio ${code})`);

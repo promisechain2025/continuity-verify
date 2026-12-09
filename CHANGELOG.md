@@ -4,7 +4,8 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+- **Twilio: a trial-account refusal was reported as an authentication failure.** Twilio answers a send to an unverified number on a trial account with HTTP **403** and code `21608` (seen in a live test on 2026-12-09). The adapter treated every 403 as bad credentials. Now only a 401, code `20003`, or a 403 with no Twilio code is an authentication failure; `21608` maps to `INVALID_PHONE` with the trial-account explanation, and other coded 403s (for example `60410` Fraud Guard) are reported with Twilio's code. The mocks now use the real 403 shape.
 
 ## [0.3.0] - 2026-12-09 (pre-release)
 

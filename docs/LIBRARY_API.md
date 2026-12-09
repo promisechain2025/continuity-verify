@@ -240,7 +240,7 @@ Error mapping (the message carries Twilio's code, never credentials):
 | `21608` (trial account, number not verified), `60200` (invalid parameter), `21211`, `21214`, `21614`, `60205` (landline) | `INVALID_PHONE` |
 | HTTP 429, `20429`, `60203` (max sends; `retryAfter` 600), `60212` | `RATE_LIMITED`. `60203`, `60202` and `60212` are per-number limits: final, never retried |
 | `60202` or status `max_attempts_reached` on check | `TOO_MANY_ATTEMPTS` |
-| `401` / `403` / `20003` | `PROVIDER_ERROR` ("authentication failed") |
+| `401`, `20003`, or a `403` with no Twilio code | `PROVIDER_ERROR` ("authentication failed"). A `403` that carries a code is mapped by the code: Twilio answers a trial account sending to an unverified number with HTTP 403 and `21608` |
 | Anything else (for example `60410` Fraud Guard block, `21408` region not enabled) | `PROVIDER_ERROR` with Twilio's code and message |
 
 Limits, stated plainly:

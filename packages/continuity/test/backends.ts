@@ -68,7 +68,7 @@ export function twilioBackend(): FakeBackend {
     if (p.endsWith("/Verifications") && req.method === "POST") {
       st.sent();
       switch (st.mode) {
-        case "invalidPhone": return json(400, { code: 21608, message: `The number ${req.form.get("To")} is unverified. Trial accounts cannot send to unverified numbers.`, status: 400 });
+        case "invalidPhone": return json(403, { code: 21608, message: `The number ${req.form.get("To")} is unverified. During trial, the recipient must be a verified tester.`, status: 403 });
         case "authFailure": return json(401, { code: 20003, message: "Authenticate", status: 401 });
         case "rateLimited": return json(429, { code: 20429, message: "Too many requests", status: 429 });
         case "serverError": return json(503, {});
