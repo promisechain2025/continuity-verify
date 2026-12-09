@@ -563,6 +563,21 @@ describe("africastalking: URL token rotation and redaction", () => {
     expect(redactWebhookUrl(`/hooks/at/${TOKEN}`)).not.toContain(TOKEN);
   });
 
+  it("redactWebhookUrl hides a token-like value in any query parameter, the fragment, or a segment with extras", () => {
+    const S = "Ab3_-xYz9876543210QwErTy";
+    for (const u of [
+      `https://x/hooks/at#${S}`,
+      `https://x/hooks/at?t=${S}`,
+      `https://x/hooks/at?key=${S}&token=a`,
+      `https://x/hooks/${S};v=1/delivery`,
+      `https://x/hooks/${encodeURIComponent(S + "/")}/delivery`,
+    ]) {
+      expect(redactWebhookUrl(u), u).not.toContain(S);
+    }
+    // Short, ordinary values are kept so the log stays useful.
+    expect(redactWebhookUrl("https://x/hooks/at/abc?id=42&status=Success#top")).toBe("https://x/hooks/at/[redacted]?id=42&status=Success#top");
+  });
+
   it("redactWebhookUrl leaves no token behind in the reviewed edge cases", () => {
     const S = "SECRETSECRETSECRET1234";
     const leaks = [

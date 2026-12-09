@@ -583,13 +583,14 @@ export function generateWebhookToken(): string {
  * callback's only credential. It always replaces, with "[redacted]":
  * - the value of every query parameter named `token` (any letter case);
  * - the last non-empty path segment;
- * - every path segment that looks like a token (16 or more of A-Z a-z 0-9 _ -), wherever it is;
+ * - every path segment, query value and fragment that contains something token-like (a run of 16 or
+ *   more of A-Z a-z 0-9 _ -, as `generateWebhookToken()` makes), wherever it is;
  * - any user name and password in the URL.
- * Pass the accepted tokens as `secrets` to also redact them wherever else they appear
- * (a token that is not token-like, or one in a query value or the fragment). Relative URLs stay relative;
+ * Pass the accepted tokens as `secrets` to also redact them exactly wherever else they appear
+ * (for example a token with other characters). Relative URLs stay relative;
  * a URL that can't be parsed becomes "[unparseable url]".
  */
-const TOKEN_LIKE = /^[A-Za-z0-9_-]{16,}$/;
+const TOKEN_LIKE = /[A-Za-z0-9_-]{16,}/;
 function safeDecode(s: string): string {
   try {
     return decodeURIComponent(s);
@@ -611,13 +612,15 @@ export function redactWebhookUrl(url: string, opts: { secrets?: readonly string[
     u.username = "";
     u.password = "";
     const params = [...u.searchParams];
-    if (params.some(([k]) => k.toLowerCase() === "token")) {
+    const hide = ([k, v]: [string, string]) => k.toLowerCase() === "token" || TOKEN_LIKE.test(v);
+    if (params.some(hide)) {
       const q = new URLSearchParams();
-      for (const [k, v] of params) q.append(k, k.toLowerCase() === "token" ? R : v);
+      for (const [k, v] of params) q.append(k, hide([k, v]) ? R : v);
       u.search = q.toString();
     }
+    if (u.hash && TOKEN_LIKE.test(safeDecode(u.hash))) u.hash = R;
     const segs = u.pathname.split("/");
-    // Every token-like segment (16+ of A-Z a-z 0-9 _ -, what generateWebhookToken() makes), wherever it sits...
+    // Every segment holding something token-like (including "SECRET;v=1" or "SECRET%2F"), wherever it sits...
     for (let i = 0; i < segs.length; i++) {
       if (segs[i] && TOKEN_LIKE.test(safeDecode(segs[i]!))) segs[i] = R;
     }
