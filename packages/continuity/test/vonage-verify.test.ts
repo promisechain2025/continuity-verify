@@ -90,10 +90,15 @@ describe("vonageVerify: start", () => {
     expect(await vonageVerify(cfg(m.fn)).start!(startReq).catch((x) => x)).toMatchObject({ code: "RATE_LIMITED", retryAfter: 60 });
   });
 
-  it("retries 429 and 5xx once by default, never a 4xx; maxRetries 0 never retries", async () => {
-    const a = mockFetch([jsonRes(503, {}), started()]);
-    await expect(vonageVerify(cfg(a.fn)).start!(startReq)).resolves.toEqual({ ref: REQ });
-    expect(a.calls).toHaveLength(2);
+  it("a send is retried only on 429 or a refused connection, never a 5xx, reset, timeout or 4xx; maxRetries 0 never retries", async () => {
+    const a = mockFetch([jsonRes(429, {}), Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }), started()]);
+    await expect(vonageVerify(cfg(a.fn, { maxRetries: 2 })).start!(startReq)).resolves.toEqual({ ref: REQ });
+    expect(a.calls).toHaveLength(3);
+    for (const failure of [jsonRes(503, {}), new Error("reset"), Object.assign(new Error("t"), { name: "TimeoutError" })]) {
+      const m = mockFetch([failure, started()]);
+      await expect(vonageVerify(cfg(m.fn)).start!(startReq)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+      expect(m.calls).toHaveLength(1);
+    }
     const b = mockFetch([prob(401, "unauthorized"), started()]);
     await expect(vonageVerify(cfg(b.fn)).start!(startReq)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
     expect(b.calls).toHaveLength(1);

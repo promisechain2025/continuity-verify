@@ -1,6 +1,6 @@
 import { ContinuityError } from "../errors.js";
 import { isE164 } from "../phone.js";
-import { redact } from "./http.js";
+import { redact, retryNetworkError, retryStatus, type RetryMode } from "./http.js";
 import type {
   Method,
   Provider,
@@ -137,8 +137,8 @@ interface RequestOptions {
   method: "GET" | "POST";
   url: string;
   form?: Record<string, string>;
-  /** Which failures may be retried: everything transient, only HTTP 429, or nothing. */
-  retry: "transient" | "rate_limit_only" | "none";
+  /** Which failures may be retried (see `RetryMode` in ./http.ts). Use "send" for any request that sends a message. */
+  retry: RetryMode;
 }
 
 /** One HTTP call to Twilio with the shared error mapping. Never puts credentials in an error. */
@@ -172,7 +172,7 @@ function makeClient(
         });
       } catch (e) {
         last = twilioError("PROVIDER_ERROR", (e as { name?: string })?.name === "TimeoutError" ? "request timed out" : "network error");
-        if (o.retry === "transient") continue;
+        if (retryNetworkError(o.retry, e)) continue;
         throw last;
       }
       const text = await res.text().catch(() => "");
@@ -186,7 +186,7 @@ function makeClient(
           res.status === 429
             ? twilioError("RATE_LIMITED", "Twilio rate-limited the request", Number.isFinite(ra) && ra > 0 ? ra : undefined)
             : twilioError("PROVIDER_ERROR", `Twilio answered HTTP ${res.status}`);
-        if (o.retry === "transient" || (o.retry === "rate_limit_only" && res.status === 429)) continue;
+        if (retryStatus(o.retry, res.status)) continue;
         throw last;
       }
       let data: any;
@@ -324,7 +324,8 @@ export function twilioVerify(cfg: TwilioVerifyConfig): TwilioVerifyProvider {
         method: "POST",
         url: `${TWILIO_VERIFY_BASE_URL}/Services/${sid}/Verifications`,
         form: { To: req.phone, Channel: "sms" },
-        retry: "transient",
+        // Sends an SMS: never retried after it may have reached Twilio.
+        retry: "send",
       });
       if (r.err) throwFor(r);
       const status = r.data?.status;

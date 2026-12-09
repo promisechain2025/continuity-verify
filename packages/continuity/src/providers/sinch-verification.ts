@@ -126,7 +126,8 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
         url: `${SINCH_VERIFICATION_BASE_URL}/verifications`,
         json: { identity: { type: "number", endpoint: req.phone }, method: "sms" },
         ...(cfg.locale ? { headers: { "Accept-Language": cfg.locale } } : {}),
-        retry: "transient",
+        // Sends an SMS: never retried after it may have reached Sinch.
+        retry: "send",
       });
       if (!r.ok) throwFor(r.status, r.body);
       const id = (r.body as { id?: unknown } | undefined)?.id;

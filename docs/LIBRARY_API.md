@@ -160,12 +160,12 @@ const v = new Continuity({
 | `senderId?` | `from` on outbound SMS (registered alphanumeric sender ID or short code). Omitted: AT's default sender |
 | `shortCode?` | two-way / premium short code users text to. Enables `mo_sms`; becomes `next.url` (`sms:<shortCode>?body=Verify <nonce>`) |
 | `voiceNumber?` | AT voice number users call. Enables `missed_call`; becomes `next.number` |
-| `webhookAuth` | **required**: `{ mode: "url_token", token }` (≥ 16 chars), `{ mode: "ip_allowlist", allow: [ip or CIDR] }` or `{ mode: "insecure_none" }` |
-| `store?` | where SMS codes are kept (as a keyed hash) between start and check. Default: process memory. Several instances need a shared store |
+| `webhookAuth` | **required**: `{ mode: "url_token", token }` (≥ 16 chars; a list of tokens is accepted during rotation), `{ mode: "ip_allowlist", allow: [ip or CIDR] }` or `{ mode: "insecure_none" }` |
+| `store?` | where SMS codes are kept (as a keyed hash) between start and check. **Required when `sandbox: false`**, and it must declare `persistent: true` (the router's live store works): a code held in one process's memory can't be checked by another instance. Default with `sandbox: true`: process memory |
 | `codeTtlMinutes?`, `codeLength?` | default 10 and 6; keep in step with `policy.expiryMinutes` and `policy.codeLength` |
 | `codeMessage?` | `(code, ttlMinutes) => string` for the SMS text |
 | `prefixes?`, `cost?` | routing coverage (default: +254, +234, +256, +255, +250, +265, +260, +233) and per-method cost |
-| `maxRetries?`, `timeoutMs?`, `retryBackoffMs?` | default 2 retries, 10 s timeout, 250 ms backoff doubling |
+| `maxRetries?`, `timeoutMs?`, `retryBackoffMs?` | default 2 retries, 10 s timeout, 250 ms backoff doubling. A send is retried only if it never reached AT (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on HTTP 429 |
 | `onDeliveryReport?` | called for each delivery-report callback |
 
 **What it covers**
@@ -184,7 +184,9 @@ const v = new Continuity({
 
 **Callbacks are unsigned.** AT's documentation describes no signature or HMAC on its callbacks. The adapter therefore requires `webhookAuth`:
 
-- `url_token`: put a long random secret (`generateWebhookToken()`) in the callback URL registered in the AT dashboard, as the last path segment (`https://api.example.com/hooks/at/<secret>`) or `?token=<secret>`. Pass the URL your route received as `url`: `v.webhook({ provider: "africastalking", url: req.url, body })`. Compared in constant time.
+- `url_token`: put a long random secret (`generateWebhookToken()`) in the callback URL registered in the AT dashboard, as the last path segment (`https://api.example.com/hooks/at/<secret>`) or `?token=<secret>`. Pass the URL your route received as `url`: `v.webhook({ provider: "africastalking", url: req.url, body })`. Compared in constant time against every accepted token.
+  - **The token is a secret inside a URL**, so access logs, proxies and error trackers can record it. Log `redactWebhookUrl(url)` instead of the raw URL (it replaces the `?token=` value, or the last path segment, with `[redacted]`), and keep the token out of request logs at your proxy.
+  - **Rotation:** pass `token: [newToken, oldToken]`, change the URL in the AT dashboard, then drop the old token once callbacks arrive on the new one.
 - `ip_allowlist`: pass the socket's peer address as `remoteIp`. AT does not publish callback IP ranges, so get them from AT. Don't trust `X-Forwarded-For` unless your own proxy sets it.
 - `insecure_none`: accepts anything; only for a sandbox behind a tunnel you control.
 
@@ -198,11 +200,12 @@ A rejected callback throws `ContinuityError("PROVIDER_ERROR")` from `v.webhook`,
 | recipient 401 RiskHold, 402 InvalidSenderId, 405 InsufficientBalance, 406 UserInBlacklist, 407 CouldNotRoute, 409 DoNotDisturbRejection, 5xx | `PROVIDER_ERROR` | no |
 | HTTP 401/403 (bad username or API key) | `PROVIDER_ERROR` | no |
 | HTTP 429 | `RATE_LIMITED` (with `retryAfter` if AT sends it) | yes |
-| HTTP 5xx, network error, timeout | `PROVIDER_ERROR` | yes |
+| connection refused, host not found, DNS failure, network unreachable, connect timeout (the request never reached AT) | `PROVIDER_ERROR` | yes |
+| HTTP 5xx, timeout, connection reset or any other network error (AT may have sent the SMS) | `PROVIDER_ERROR` | **no** |
 
 The router passes an adapter's `ContinuityError` through with its own code (previously every provider failure became `PROVIDER_ERROR`). A failure never falls back to a weaker method.
 
-**Retry caveat:** a timeout or lost response may mean AT accepted the message. A retry sends the **same** code again, so the user may get two identical SMS. Reduce `maxRetries` if that matters.
+**No duplicate sends:** a timeout, reset or 5xx may mean AT accepted the message, so the adapter does not retry it and the user is not sent a second SMS. The start fails with `PROVIDER_ERROR`; the user can ask for a new code, which the router counts as a new start.
 
 **Pumping breaker and holds** are the router's and apply unchanged: the breaker counts each SMS-code start and, when tripped, moves the prefix to MO-SMS or missed call (AT then sends nothing); SMS-code and unconfirmed MO-SMS / missed-call proofs get the 24 h weak-proof hold and the notice.
 
@@ -218,7 +221,7 @@ const twilio = twilioVerify({
   authToken: process.env.TWILIO_AUTH_TOKEN!,
   verifySid: process.env.TWILIO_VERIFY_SID,    // optional "VA" + 32 hex; omit to find or create a service
   serviceName: "Continuity",                   // used when verifySid is omitted (max 30 chars, no personal data)
-  maxRetries: 0,                               // optional: never risk a second SMS on a transient error
+  maxRetries: 1,                               // optional: retries only requests that never reached Twilio, and 429
 });
 const v = new Continuity({ mode: "live", providers: [twilio], store: myPersistentStore, hmacKey });
 ```
@@ -244,12 +247,12 @@ Limits, stated plainly:
 - **Trial accounts** can send only to numbers verified in the Twilio console.
 - **No "reply NO" notice.** Verify only sends its own template, so the adapter has no `sendNotice` and the router sends no notice for a Twilio code. The 24 h hold still applies; the app needs its own way to tell the user.
 - **No SIM-swap lookup** (`lookupSimSwap`) in this adapter, so the SIM status is `unknown` and caps stay `reduced`.
-- **Retries on `start`** (default 1, for network errors, timeouts, 429 without a per-number code, and 5xx) can send the same user two codes if the first response was lost. Use `maxRetries: 0` to rule that out. `check` is not retried on network errors, because the code may already have been approved.
+- **Retries on `start`** (default 1) happen only when the request never reached Twilio (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on a 429 without a per-number code. A timeout, reset or 5xx is not retried, because Twilio may have sent the SMS. Looking up or creating the Verify service sends no SMS, so it is also retried on timeouts and 5xx. `check` is not retried on network errors, because the code may already have been approved.
 - Twilio Verify's own limits apply (for example 5 sends per number per 10 minutes). The router's pumping breaker counts only the library's own `sms_code` starts.
 
 ### 8c. Vonage Verify v2 adapter (mock-tested only, not live-verified)
 
-`vonageVerify({ apiKey, apiSecret, brand?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through Vonage Verify v2 (`POST https://api.nexmo.com/v2/verify` with a single `sms` channel in the workflow, then `POST /v2/verify/{request_id}` with the code; HTTP Basic auth). Vonage generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developer.vonage.com/en/api/verify.v2> and <https://developer.vonage.com/en/api-errors>.
+`vonageVerify({ apiKey, apiSecret, brand?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through Vonage Verify v2 (`POST https://api.nexmo.com/v2/verify` with a single `sms` channel in the workflow, then `POST /v2/verify/{request_id}` with the code; HTTP Basic auth). Vonage generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developer.vonage.com/en/api/verify.v2> and <https://developer.vonage.com/en/api-errors>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
 
 | Vonage answer | Library error |
 |---|---|
@@ -264,7 +267,7 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 
 ### 8d. Sinch Verification adapter, SMS (mock-tested only, not live-verified)
 
-`sinchVerification({ applicationKey, applicationSecret, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>.
+`sinchVerification({ applicationKey, applicationSecret, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
 
 | Sinch answer | Library error |
 |---|---|

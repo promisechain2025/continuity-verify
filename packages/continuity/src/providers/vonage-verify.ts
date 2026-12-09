@@ -162,7 +162,8 @@ export function vonageVerify(cfg: VonageVerifyConfig): VonageVerifyProvider {
           // Vonage wants the number without a leading "+".
           workflow: [{ channel: "sms", to: req.phone.slice(1) }],
         },
-        retry: "transient",
+        // Sends an SMS: never retried after it may have reached Vonage.
+        retry: "send",
       });
       if (!r.ok) throwFor(r.status, r.body);
       const id = (r.body as { request_id?: unknown } | undefined)?.request_id;

@@ -4,6 +4,7 @@ import { systemClock } from "../clock.js";
 import { MemoryStore, type Store } from "../store.js";
 import { ContinuityError } from "../errors.js";
 import { isE164 } from "../phone.js";
+import { neverReachedServer } from "./http.js";
 import type {
   InboundEvent,
   Method,
@@ -63,7 +64,11 @@ export type AfricasTalkingWebhookAuth =
        * it received as `url` on the webhook request (see `AfricasTalkingWebhookRequest`).
        */
       mode: "url_token";
-      token: string;
+      /**
+       * The secret, or several during a rotation: register the new URL with AT,
+       * then pass `[newToken, oldToken]` until AT uses only the new one.
+       */
+      token: string | string[];
     }
   | {
       /**
@@ -96,9 +101,10 @@ export interface AfricasTalkingConfig {
   /** Required to accept callbacks: AT callbacks are unsigned. */
   webhookAuth: AfricasTalkingWebhookAuth;
   /**
-   * Where SMS codes are kept (hashed) between start and check. Defaults to a
-   * process-local memory store, which is fine for one instance; multi-instance
-   * deployments should pass a shared store.
+   * Where SMS codes are kept (hashed) between start and check. **Required when
+   * `sandbox` is false**, and it must declare `persistent: true` (the router's
+   * live store works): with several server instances, a code sent by one must be
+   * checkable by another. In sandbox it defaults to a process-local memory store.
    */
   store?: Store;
   /** Code lifetime. Keep in step with the router's `policy.expiryMinutes` (default 10). */
@@ -111,7 +117,11 @@ export interface AfricasTalkingConfig {
   prefixes?: string[];
   /** Per-method cost in USD for least-cost routing. */
   cost?: Partial<Record<Method, number>>;
-  /** Retries after the first try for network errors, timeouts, HTTP 429 and 5xx. Default 2. */
+  /**
+   * Retries after the first try. Only failures that prove nothing was sent are retried: a
+   * connection that never opened, or HTTP 429. Timeouts and 5xx are not, since the SMS may
+   * already be on its way. Default 2.
+   */
   maxRetries?: number;
   /** Per-request timeout. Default 10 000 ms. */
   timeoutMs?: number;
@@ -282,7 +292,10 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
     throw bad("webhookAuth is required: AT callbacks are unsigned; use url_token, ip_allowlist or insecure_none");
   }
   if (auth.mode === "url_token") {
-    if (typeof auth.token !== "string" || auth.token.length < 16) throw bad("webhookAuth.token must be at least 16 characters");
+    const tokens = Array.isArray(auth.token) ? auth.token : [auth.token];
+    if (tokens.length === 0 || tokens.some((t) => typeof t !== "string" || t.length < 16)) {
+      throw bad("webhookAuth.token must be a string (or a list of strings) of at least 16 characters each");
+    }
   } else if (auth.mode === "ip_allowlist") {
     if (!Array.isArray(auth.allow) || auth.allow.length === 0) throw bad("webhookAuth.allow must list at least one IP or CIDR");
     for (const e of auth.allow) {
@@ -291,6 +304,11 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
     }
   } else if (auth.mode !== "insecure_none") {
     throw bad('webhookAuth.mode must be "url_token", "ip_allowlist" or "insecure_none"');
+  }
+  if (!cfg.sandbox && (!cfg.store || cfg.store.persistent !== true)) {
+    throw bad(
+      "sandbox: false needs a shared store that declares persistent: true (for example the router's live store); a code kept in one process's memory can't be checked by another instance",
+    );
   }
   for (const n of ["voiceNumber", "shortCode"] as const) {
     const val = cfg[n];
@@ -333,7 +351,10 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
     return s;
   }
 
-  /** POST to AT with retries on transient failures. Never puts the API key in an error. */
+  /**
+   * POST to AT. Retries only failures that prove nothing was sent (a connection that never
+   * opened, or HTTP 429), so a user never gets the same SMS twice. Never puts the API key in an error.
+   */
   async function postSms(to: string, message: string): Promise<{ messageId?: string }> {
     const form = new URLSearchParams({ username: cfg.username, to, message, bulkSMSMode: "1" });
     if (from) form.set("from", from);
@@ -354,8 +375,13 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
         });
       } catch (e) {
         const name = (e as { name?: string })?.name;
-        lastError = err("PROVIDER_ERROR", name === "TimeoutError" ? "request timed out" : "network error");
-        continue; // transient: retry
+        lastError = err(
+          "PROVIDER_ERROR",
+          name === "TimeoutError" ? "request timed out; the SMS may have been sent, so it was not retried" : "network error",
+        );
+        // Every request here sends an SMS: retry only if the connection never opened.
+        if (neverReachedServer(e)) continue;
+        throw lastError;
       }
       const text = await res.text().catch(() => "");
       if (res.status === 429 || res.status >= 500) {
@@ -363,8 +389,10 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
         lastError =
           res.status === 429
             ? err("RATE_LIMITED", "Africa's Talking rate-limited the request", Number.isFinite(ra) && ra > 0 ? ra : undefined)
-            : err("PROVIDER_ERROR", `Africa's Talking answered HTTP ${res.status}`);
-        continue; // transient: retry
+            : err("PROVIDER_ERROR", `Africa's Talking answered HTTP ${res.status}; the SMS may have been sent, so it was not retried`);
+        // 429 means the request was refused, so nothing was sent; a 5xx may follow a send.
+        if (res.status === 429) continue;
+        throw lastError;
       }
       if (res.status === 401 || res.status === 403) {
         throw err("PROVIDER_ERROR", "authentication failed (check username and API key, and that both are from the same environment)");
@@ -398,7 +426,11 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
     if (auth.mode === "insecure_none") return;
     if (auth.mode === "url_token") {
       const got = tokenFromUrl(req.url);
-      if (!got || !safeEqual(got, auth.token)) throw err("PROVIDER_ERROR", "callback rejected: missing or wrong URL token");
+      // Compare against every accepted token, with no early exit, so timing doesn't reveal which matched.
+      const accepted = Array.isArray(auth.token) ? auth.token : [auth.token];
+      let ok = false;
+      if (got) for (const t of accepted) ok = safeEqual(got, t) || ok;
+      if (!ok) throw err("PROVIDER_ERROR", "callback rejected: missing or wrong URL token");
       return;
     }
     const ip = req.remoteIp?.trim();
@@ -541,4 +573,31 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
 /** Random URL token for `webhookAuth: { mode: "url_token" }` (32 bytes, base64url). */
 export function generateWebhookToken(): string {
   return randomBytes(32).toString("base64url");
+}
+
+/**
+ * Returns `url` with any `token` query value and the last path segment replaced by
+ * "[redacted]". Use it before logging a callback URL in url_token mode, since the
+ * token in the URL is the callback's only credential.
+ */
+export function redactWebhookUrl(url: string): string {
+  try {
+    const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(url);
+    const u = new URL(url, "http://placeholder.invalid");
+    if (u.searchParams.has("token")) u.searchParams.set("token", "[redacted]");
+    else {
+      const segs = u.pathname.split("/");
+      for (let i = segs.length - 1; i >= 0; i--) {
+        if (segs[i]) {
+          segs[i] = "[redacted]";
+          break;
+        }
+      }
+      u.pathname = segs.join("/");
+    }
+    const out = decodeURI(u.toString());
+    return absolute ? out : out.replace("http://placeholder.invalid", "");
+  } catch {
+    return "[unparseable url]";
+  }
 }

@@ -183,15 +183,19 @@ describe("twilioVerify: start", () => {
     expect(await twilioVerify(cfg(m4.fn, { maxRetries: 0 })).start!(startReq).catch((x) => x)).toMatchObject({ code: "RATE_LIMITED" });
   });
 
-  it("retries a 5xx or a network error once by default and then succeeds; maxRetries: 0 never retries", async () => {
-    const ok = mockFetch([json(503, {}), verification()]);
-    await expect(twilioVerify(cfg(ok.fn)).start!(startReq)).resolves.toEqual({ ref: VER });
-    expect(ok.calls).toHaveLength(2);
+  it("a send is retried only when nothing was sent (refused connection, 429); maxRetries: 0 never retries", async () => {
+    const refused = mockFetch([Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }), verification()]);
+    await expect(twilioVerify(cfg(refused.fn)).start!(startReq)).resolves.toEqual({ ref: VER });
+    expect(refused.calls).toHaveLength(2);
 
-    const net = mockFetch([new Error("socket hang up"), verification()]);
-    await expect(twilioVerify(cfg(net.fn)).start!(startReq)).resolves.toEqual({ ref: VER });
+    // After a 5xx, a reset or a timeout the SMS may already be on its way: no second send.
+    for (const failure of [json(503, {}), new Error("socket hang up"), Object.assign(new Error("t"), { name: "TimeoutError" })]) {
+      const m = mockFetch([failure, verification()]);
+      await expect(twilioVerify(cfg(m.fn)).start!(startReq)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+      expect(m.calls).toHaveLength(1);
+    }
 
-    const none = mockFetch([json(503, {}), verification()]);
+    const none = mockFetch([Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }), verification()]);
     await expect(twilioVerify(cfg(none.fn, { maxRetries: 0 })).start!(startReq)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
     expect(none.calls).toHaveLength(1);
 

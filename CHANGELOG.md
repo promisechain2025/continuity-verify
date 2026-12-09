@@ -4,6 +4,16 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+Fixes from the review of the Africa's Talking adapter (continuity PR #9).
+
+### Changed (breaking)
+- **No duplicate SMS on retry.** All four adapters (Africa's Talking, Twilio Verify, Vonage, Sinch) no longer retry a send after a timeout, a connection reset or an HTTP 5xx, since the vendor may already have sent the message. A send is retried only when it never reached the vendor (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on HTTP 429. Read-only calls (for example the Twilio service lookup) still retry transient failures; `check` calls are unchanged.
+- **Africa's Talking needs a shared store in production.** `africastalking({ sandbox: false })` now throws `INVALID_CONFIG` unless `store` declares `persistent: true`, because a code kept in one process's memory can't be checked by another instance.
+
+### Added
+- **Webhook token rotation:** `webhookAuth: { mode: "url_token", token: [newToken, oldToken] }`. Every token must be at least 16 characters; all are compared in constant time.
+- **`redactWebhookUrl(url)`** replaces the URL token (`?token=` or the last path segment) with `[redacted]`, so a callback URL can be logged without leaking the secret.
+
 ## [0.2.0] - 2026-12-09 (pre-release)
 
 The theme: **the provider is chosen by you**, with built-in defaults and room to extend.

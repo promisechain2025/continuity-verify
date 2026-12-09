@@ -124,7 +124,7 @@ app.post("/hooks/at/:token", async (req, res) => {
 });
 ```
 
-Covers SMS codes (generated and checked by the adapter), the "reply NO" notice, incoming SMS for reverse MO-SMS and NO replies, inbound voice callbacks for missed calls, and delivery reports (reported, not a proof). Not covered: AT SIM-swap lookup, WhatsApp, USSD. AT does not sign callbacks, so `webhookAuth` (a `url_token` made with `generateWebhookToken()`, or an IP allowlist) is required. Retry caveat: after a timeout or lost response, a retry sends the same code again, so the user may get two identical SMS. Details: [`docs/LIBRARY_API.md` §8a](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
+Covers SMS codes (generated and checked by the adapter), the "reply NO" notice, incoming SMS for reverse MO-SMS and NO replies, inbound voice callbacks for missed calls, and delivery reports (reported, not a proof). Not covered: AT SIM-swap lookup, WhatsApp, USSD. AT does not sign callbacks, so `webhookAuth` (a `url_token` made with `generateWebhookToken()`, or an IP allowlist) is required. A send is retried only when the connection was refused or the host was not found, or on HTTP 429; after a timeout, a reset or a 5xx it is not retried, because the SMS may already have gone out. With `sandbox: false` the adapter needs a shared store that declares `persistent: true`. Details: [`docs/LIBRARY_API.md` §8a](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
 ## Twilio Verify
 
@@ -167,7 +167,7 @@ const v = new Continuity({
   store: myPersistentStore,
   hmacKey,
   providers: [
-    africastalking({ username: "myapp", apiKey: "…", sandbox: false, webhookAuth: { mode: "url_token", token: "a-long-random-url-token" }, prefixes: ["+254", "+234"] }),
+    africastalking({ username: "myapp", apiKey: "…", sandbox: false, store: myPersistentStore, webhookAuth: { mode: "url_token", token: "a-long-random-url-token" }, prefixes: ["+254", "+234"] }),
     twilioVerify({ accountSid: "AC" + "0".repeat(32), authToken: "…", prefixes: ["+1"] }),
     vonageVerify({ apiKey: "abcd1234", apiSecret: "…" }), // worldwide: used wherever the others do not cover
   ],

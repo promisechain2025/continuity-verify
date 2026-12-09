@@ -25,7 +25,7 @@ Most providers need only `name`, `methods`, `start` and `check`.
 
 ### `start`: what it must do
 
-- **Send at most one code per call.** Never loop or retry a send on an error that says the number or the credentials are wrong (a *final* error). Retry only transient failures (network error, timeout, HTTP 5xx, HTTP 429), a bounded number of times, and let the user turn retries off: a lost response can mean the message was sent, and a retry sends it again.
+- **Send at most one code per call.** Never loop or retry a send on an error that says the number or the credentials are wrong (a *final* error). Retry a send only when it provably never reached the vendor (connection refused, host not found, DNS failure) or on HTTP 429, a bounded number of times. Do not retry a send after a timeout, a reset or an HTTP 5xx: the message may have gone out, and a retry sends a second one.
 - **Validate the number** is E.164 (`+` and 7 to 15 digits) and throw `INVALID_PHONE` before calling anything.
 - **Return a JSON-safe result.** `ref` is an opaque string the router stores and hands back to `check` (for example the vendor's verification id). `target` is the business number for reverse flows. `proved: true` is for proofs that finished at `start` (carrier silent).
 - If **you** generate the code (a gateway that only sends text), store only a keyed hash, bound to `verificationId`, with a TTL, in a shared store. If the **vendor** generates and checks the code (Twilio Verify, Vonage Verify, Sinch Verification), keep no code state.
@@ -221,7 +221,7 @@ export async function checkAcmeSms() {
 
 1. The conformance kit passes with nothing important skipped.
 2. You tried it once against the vendor's real API, with a number of your own (the kit cannot know the vendor's real error bodies). Note the date in your own docs.
-3. Retries are off or bounded, and you know what a lost response does (a possible second message).
+3. Retries are bounded, and a send is never retried after a timeout, a reset or a 5xx (a lost response can mean the message went out).
 4. Secrets come from your environment or a secret store, never from source.
 5. `prefixes` and `cost` say where it should be used.
 
