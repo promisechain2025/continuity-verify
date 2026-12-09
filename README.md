@@ -15,9 +15,68 @@ A small TypeScript/Node **server library**, [`@promisechain/continuity`](package
 
 It has the same two-call shape as Twilio Verify: `start`, then `check`.
 
-## Why
+## Why use Continuity
 
-SMS codes are phished and relayed, intercepted, redirected by SIM swaps, and abused for SMS-pumping fraud. Many apps already pay far more for SMS than for local or messaging routes. Continuity makes SMS the fallback and adds the SIM-swap-aware holds that a per-call SMS check can't give. The design is in [`docs/DESIGN.md`](docs/DESIGN.md), and the API in [`docs/LIBRARY_API.md`](docs/LIBRARY_API.md).
+Most apps verify phone numbers the same way: send an SMS code, check it, done. That is expensive, it is the weakest proof available, and it says nothing about whether the SIM changed hands yesterday. Continuity gives you the same two calls (`start`, then `check`) and changes what happens behind them:
+
+- **Pay for fewer SMS.** SMS is the last resort, not the default. A returning device is verified again for free (`reuse`), and cheaper or inbound proofs (silent carrier checks, WhatsApp, the user texting or missed-calling you) are tried first wherever a provider offers them.
+- **Stop SIM-swap takeovers, not just typos.** Every result carries a `hold` and `riskCaps`: after a SIM change, a new device or another account on a known number, your app knows to slow down money movement and credential changes for 24 to 72 hours.
+- **Bring your own provider.** Twilio Verify, Vonage, Sinch and Africa's Talking are built in, or write your own adapter in about 40 lines. Mix them per country; the cheapest one that covers a number is used. No lock-in, and no provider can bypass the safety rules.
+- **Safe to try.** Sandbox is the default: fake providers, magic test numbers and a test clock, nothing is sent and nothing is charged. Live mode has to be asked for, with a persistent store and a real key.
+- **Small and auditable.** TypeScript, Node 20+, **zero runtime dependencies**, Apache-2.0. 200+ tests, plus a conformance kit that every adapter, including yours, must pass.
+
+## Security measures
+
+Every item below is on by default and enforced by the router, not left to the app. The policy values can be tuned ([`docs/LIBRARY_API.md` §6](docs/LIBRARY_API.md)).
+
+**Account takeover**
+- **SIM-change hold** (72 h, `reversible_only` caps) when a lookup reports the SIM changed after the number was bound. A lookup error means `unknown`, never `unchanged`.
+- **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early.
+- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, with a "reply NO" notice where the provider can send one. A NO reply vetoes the verification.
+- **Device-unknown hold** (24 h) when a bound number is re-verified and the app never passed a device key.
+- **No downgrade:** an account never gets a weaker proof than its strongest one, and a typed code is never accepted in place of a reverse or silent proof.
+- **Damage caps** the app applies during a hold: no new payees, no credential changes, and a daily value limit.
+- **Signup only:** `purpose: "recovery"` is refused and sends nothing, because a phone number alone is not a safe recovery factor.
+- **Roaming rule:** a network change abroad only lowers caps; inside the home country (a likely port) it is a hold.
+
+**Fraud and cost**
+- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows. It stops SMS-pumping fraud from draining your budget.
+- **Rate limits:** 5 starts per number per hour, 5 checks per verification, 10-minute expiry.
+- **No duplicate SMS on retry:** a send is retried only when it provably never reached the provider (connection refused, host not found) or on HTTP 429. Never after a timeout, a reset or a 5xx, so a lost response can't bill you twice.
+- **No silent fallback:** a provider failure is reported, never answered by switching to a weaker method.
+
+**Privacy**
+- **No plain phone numbers at rest.** Stores and events hold keyed hashes (HMAC) only. The encrypted copy needed for a callback is purged at expiry, failure or the final check.
+- **Codes are not stored in the clear.** The Africa's Talking adapter keeps only a keyed hash of each code, and each code works once. The Twilio, Vonage and Sinch adapters leave codes with the provider.
+- **No secrets or numbers in errors:** every adapter error is checked to contain neither, so logs stay clean.
+
+**Operational safety**
+- **Live mode refuses unsafe setups:** an in-memory store, an `hmacKey` under 32 bytes, or sandbox-only providers are rejected at start-up.
+- **Unsigned callbacks must be authenticated:** a URL token compared in constant time (with rotation) or an IP allowlist. `redactWebhookUrl()` lets you log callback URLs without leaking the token.
+- **Provider conformance kit** (`@promisechain/continuity/testing`): checks error mapping, secret hygiene and that no provider resends after a final error, a 5xx, a timeout or a reset.
+
+## Keep SMS costs down
+
+Verify the phone where it matters (signup, a new device, a risky step), not at every login, and pass `device.keyHash` on every verification: a returning device verified within 30 days is then confirmed with `reuse` and nothing is sent. Without a device key, every verification goes to a provider and may cost an SMS. Example: [package README](packages/continuity/README.md#keep-sms-costs-down).
+
+## How it compares
+
+| | Plain SMS one-time code | Continuity |
+|---|---|---|
+| Cost per returning user | one SMS every time | free with `reuse`; SMS only as the last resort |
+| SIM swap | invisible | 72 h hold and capped actions |
+| Account takeover on a known number | invisible | new-binding hold, no downgrade |
+| SMS-pumping fraud | your bill | per-prefix breaker and rate limits |
+| Phone numbers in your store | usually in the clear | keyed hashes only |
+| Provider lock-in | one vendor's SDK | any mix of providers, zero dependencies |
+
+## Use it, test it, improve it
+
+- **Try it in five minutes:** `npm install @promisechain/continuity` and run the quickstart; sandbox needs no account.
+- **Add your provider:** follow [`docs/CUSTOM_PROVIDERS.md`](docs/CUSTOM_PROVIDERS.md) and run the conformance kit. Pull requests for new adapters are welcome.
+- **Report what you find:** live results from other providers and countries help most. Security issues go through [`SECURITY.md`](SECURITY.md).
+
+**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify is the only adapter tested against the real service; the others are mock-tested. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
 
 ## Install
 
@@ -70,7 +129,7 @@ const r = await v.check(s.id, s.next.type === "enter_code" ? { code: userTypedCo
 
 The example number is a placeholder. **Your app enforces `hold` and `riskCaps`.** The library reports; it decides nothing about the user.
 
-## Security defaults
+## Security defaults (quick reference)
 
 | Rule | Default |
 |---|---|
