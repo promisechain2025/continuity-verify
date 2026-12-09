@@ -85,6 +85,8 @@ Order rules: attestation first where available (App Attest, Play Integrity, Priv
 | `device_unknown`: the binding has no device key | **24 h** | `reduced` |
 | Weak first proof: SMS or WhatsApp code; MO-SMS or missed call not confirmed by a lookup | **24 h** | `reduced` |
 
+A first verification that is itself held (for example a code proof with the 24 h weak-proof hold) still counts as the binding for later verifications: it is kept as a provisional binding until its hold clears or it is vetoed, so a new device or another account during that time is still a 72 h `new_binding`.
+
 Only the device bound before the hold can clear it early. The "reply NO" veto works until the hold ends. The library is for **signup, new device and step-up only, never recovery**.
 
 **Roaming rule (for the free port signal):** USSD callbacks carry `networkCode`. A change since enrolment is an epoch hold **only when the network changes within the home country's MCC, or when the lookup agrees.** Any other change (a roamer) only lowers the F7 cap for that session. **Freezes** are rate-limited per account and per source; unfreezing is at an agent or with an existing credential; a freeze never moves value.

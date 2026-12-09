@@ -20,10 +20,10 @@ git clone https://github.com/promisechain2025/continuity-verify.git
 cd continuity-verify/packages/continuity
 npm ci
 npm run build
-npm pack            # creates promisechain-continuity-0.1.1.tgz
+npm pack            # creates promisechain-continuity-0.1.2.tgz
 ```
 
-Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.1.tgz`.
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.2.tgz`.
 
 </details>
 
@@ -78,6 +78,8 @@ const r = await v.check(s.id, s.next.type === "enter_code" ? { code: userTypedCo
 | Ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code |
 | Weak-proof hold | 24 h after an SMS or WhatsApp code, or after MO-SMS / missed call that no lookup confirms; one "reply NO" notice |
 | Epoch hold | 72 h, `reversible_only`: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or omits) the bound one (R1); only the bound device clears it early |
+
+"Bound" includes a first verification that is itself still held: it is kept as a provisional binding until its hold clears or it is vetoed. So if a signup verified by code is in its 24 h weak-proof hold, a new device or another account on that number still gets `new_binding`, 72 h, `reversible_only`.
 | Device-unknown hold | 24 h, `reduced`: a bound number re-verified when the binding has no device key (the app never passed one) |
 | Damage caps | `reversible_only` during an epoch hold; `reduced` during a weak hold, or when the SIM can't be checked; `normal` otherwise |
 | No-downgrade | An account never gets a weaker proof than its strongest one (`DOWNGRADE_REFUSED`); a code is never accepted in place of a reverse or silent proof |

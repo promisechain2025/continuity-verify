@@ -1,6 +1,6 @@
 {
   "name": "@promisechain/continuity",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "SMS-last phone verification router with SIM-swap holds, damage caps and no-downgrade on by default (pre-release: sandbox only).",
   "license": "Apache-2.0",
   "keywords": [

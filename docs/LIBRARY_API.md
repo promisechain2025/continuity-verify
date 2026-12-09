@@ -300,7 +300,7 @@ Rules it must keep: R1 `bound_since` mandatory (a newer binding is a new device 
 
 ## 15. Bindings, device keys and holds (as built in v0)
 
-**A binding** records, per `appId` and number: when it was bound, the last proof's strength, the account, the device key (if the app gave one) and the network code. A binding is written **only when no hold is active**; otherwise it waits and is applied when the hold clears (or dropped on a veto). This stops re-verifying from laundering a hold. A verification that brings no device key never erases a bound key.
+**A binding** records, per `appId` and number: when it was bound, the last proof's strength, the account, the device key (if the app gave one) and the network code. The **committed** binding is written **only when no hold is active**; otherwise it waits and is applied when the hold clears (or dropped on a veto). This stops re-verifying from laundering a hold. While it waits, the first claim on a number that has no committed binding is kept as a **provisional binding**: later verifications of that number in the same app are compared against it, so a new device or another account that arrives during the first verification's hold (for example the 24 h weak-proof hold after a code) is still `new_binding`, 72 h, `reversible_only`. A provisional binding never enables reuse or raises the no-downgrade floor, is dropped if its verification is vetoed, and becomes the committed binding when its hold clears. So "bound" in the table below means committed or provisional. A verification that brings no device key never erases a bound key.
 
 **`appId` is a server constant**, never taken from the request. Bindings, holds and no-downgrade floors are per `appId`.
 

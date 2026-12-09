@@ -35,10 +35,10 @@ git clone https://github.com/promisechain2025/continuity-verify.git
 cd continuity-verify/packages/continuity
 npm ci
 npm run build
-npm pack            # creates promisechain-continuity-0.1.1.tgz
+npm pack            # creates promisechain-continuity-0.1.2.tgz
 ```
 
-Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.1.tgz`. For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.2.tgz`. For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
 
 </details>
 
@@ -77,6 +77,8 @@ The example number is a placeholder. **Your app enforces `hold` and `riskCaps`.*
 | Signup-only | `purpose: "recovery"` throws `RECOVERY_NOT_SUPPORTED` and sends nothing |
 | Weak-proof hold | 24 h, `reduced` caps |
 | Epoch hold (SIM change, new binding) | 72 h, `reversible_only` caps; only the bound device clears it early |
+
+A first verification that is itself still held (for example a code proof in its 24 h weak-proof hold) already counts as the binding, so a new device or another account on that number gets the 72 h epoch hold.
 | Device-unknown hold | 24 h, `reduced` caps, when the binding has no device key |
 | No downgrade | never a weaker proof than the strongest one the account has |
 | Pumping breaker | 200 SMS per prefix per day, then reverse flows |

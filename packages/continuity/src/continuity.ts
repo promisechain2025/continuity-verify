@@ -71,6 +71,19 @@ interface Binding {
   networkCode?: string;
 }
 
+/**
+ * A binding claimed by a verification that is still held. It is not committed (so it never enables
+ * reuse or raises the no-downgrade floor), but later verifications of the same number in the same
+ * app are compared against it, so a new device or another account during the hold is still
+ * `new_binding`. Dropped when that verification is vetoed; replaced by the committed binding when
+ * its hold clears.
+ */
+interface ProvisionalBinding {
+  binding: Binding;
+  /** The verification whose pending binding this is. */
+  ownerId: string;
+}
+
 interface Verification {
   id: string;
   appId: string;
@@ -498,6 +511,8 @@ export class Continuity {
     delete rec.phoneSealed;
     await this.save(rec);
     await this.store.del(`veto:${fromHash}`);
+    const prov = await this.store.get<ProvisionalBinding>(provKey(rec.appId, fromHash));
+    if (prov?.ownerId === rec.id) await this.store.del(provKey(rec.appId, fromHash));
     this.emit("veto.received", { id: rec.id, phone: rec.phoneHash });
     this.emit("hold.cleared", { id: rec.id, phone: rec.phoneHash, by: "veto" });
     return { handled: true, id: rec.id, event: "veto" };
@@ -527,7 +542,9 @@ export class Continuity {
 
   private async finalize(rec: Verification, now: number) {
     const phone = rec.phoneSealed ? this.unseal(rec.phoneSealed) : undefined;
-    const binding = await this.store.get<Binding>(bindKey(rec.appId, rec.phoneHash));
+    const committed = await this.store.get<Binding>(bindKey(rec.appId, rec.phoneHash));
+    const provisional = committed ? undefined : await this.store.get<ProvisionalBinding>(provKey(rec.appId, rec.phoneHash));
+    const binding = committed ?? provisional?.binding;
     const lookup = phone ? await this.lookup(rec, phone, now) : null;
 
     let status: SimEpochStatus = "unknown";
@@ -603,10 +620,19 @@ export class Continuity {
     };
     if (status === "changed") newBinding.boundAt = now; // the new SIM epoch starts once the hold clears
 
-    // A binding is written only when no hold is active, so a hold can't be
-    // bypassed by verifying again; it is applied when the hold clears.
-    if (rec.holdActive) rec.pendingBinding = newBinding;
-    else await this.store.set(bindKey(rec.appId, rec.phoneHash), newBinding);
+    // The committed binding is written only when no hold is active, so a hold
+    // can't be bypassed by verifying again; it is applied when the hold clears.
+    // While it waits, the first claim on an unbound number is kept as a
+    // provisional binding, so later verifications are still checked against it.
+    if (rec.holdActive) {
+      rec.pendingBinding = newBinding;
+      if (!committed && !provisional) {
+        await this.store.set(provKey(rec.appId, rec.phoneHash), { binding: newBinding, ownerId: rec.id });
+      }
+    } else {
+      await this.store.set(bindKey(rec.appId, rec.phoneHash), newBinding);
+      await this.store.del(provKey(rec.appId, rec.phoneHash));
+    }
 
     delete rec.phoneSealed;
     await this.save(rec);
@@ -654,6 +680,7 @@ export class Continuity {
     if (rec.pendingBinding) {
       await this.store.set(bindKey(rec.appId, rec.phoneHash), { ...rec.pendingBinding, lastVerifiedAt: now });
       delete rec.pendingBinding;
+      await this.store.del(provKey(rec.appId, rec.phoneHash));
     }
     await this.store.del(`veto:${rec.phoneHash}`);
     await this.save(rec);
@@ -933,6 +960,10 @@ function covers(p: Provider, phone: string): boolean {
 
 function bindKey(appId: string, phoneHash: string) {
   return `bind:${appId}:${phoneHash}`;
+}
+
+function provKey(appId: string, phoneHash: string) {
+  return `prov:${appId}:${phoneHash}`;
 }
 
 function dayOf(t: number): string {

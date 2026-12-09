@@ -4,6 +4,12 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-08 (pre-release, sandbox only)
+
+### Fixed
+- A first verification that is itself held (for example a WhatsApp or SMS code with the 24 h weak-proof hold) now counts as the binding for later verifications of the same number in the same app. It is kept as a provisional binding until its hold clears or it is vetoed. Before, the binding was only stored when the hold cleared, so a new device or another account arriving during that hold got only `weak_first_proof` (24 h, `reduced`) instead of `new_binding` (72 h, `reversible_only`). The provisional binding never enables reuse or raises the no-downgrade floor, and a later held claim does not replace the first one.
+- Docs (READMEs, `DESIGN.md`, `LIBRARY_API.md` §15) now say that "bound" includes a provisional binding.
+
 ## [0.1.1] - 2026-12-08 (pre-release, sandbox only)
 
 ### Fixed
