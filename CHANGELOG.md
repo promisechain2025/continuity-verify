@@ -4,8 +4,15 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.3.1] - 2026-12-09 (pre-release)
+
 ### Fixed
 - **Twilio: a trial-account refusal was reported as an authentication failure.** Twilio answers a send to an unverified number on a trial account with HTTP **403** and code `21608` (seen in a live test on 2026-12-09). The adapter treated every 403 as bad credentials. Now only a 401, code `20003`, or a 403 with no Twilio code is an authentication failure; `21608` maps to `INVALID_PHONE` with the trial-account explanation, and other coded 403s (for example `60410` Fraud Guard) are reported with Twilio's code. The mocks now use the real 403 shape.
+
+### Documentation
+- Both READMEs (repository root and the package README shown on npm) gain sections on why to use Continuity, every security measure grouped by threat, keeping SMS costs down with `reuse`, a comparison with a plain SMS code, and how to try or extend it, with a plain status note (pre-release, not audited; only Twilio Verify live-verified).
 
 ## [0.3.0] - 2026-12-09 (pre-release)
 
