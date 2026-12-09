@@ -59,28 +59,28 @@ const r = await v.check(s.id, s.next.type === "enter_code" ? { code: userTypedCo
 
 Most apps verify phone numbers the same way: send an SMS code, check it, done. That is expensive, it is the weakest proof available, and it says nothing about whether the SIM changed hands yesterday. Continuity gives you the same two calls (`start`, then `check`) and changes what happens behind them:
 
-- **Pay for fewer SMS.** SMS is the last resort, not the default. A returning device is verified again for free (`reuse`), and cheaper or inbound proofs (silent carrier checks, WhatsApp, the user texting or missed-calling you) are tried first wherever a provider offers them.
-- **Stop SIM-swap takeovers, not just typos.** Every result carries a `hold` and `riskCaps`: after a SIM change, a new device or another account on a known number, your app knows to slow down money movement and credential changes for 24 to 72 hours.
+- **Pay for fewer SMS.** SMS is the last resort, not the default. A returning device is verified again for free (`reuse`) once its first verification's hold has ended, and cheaper or inbound proofs (silent carrier checks, WhatsApp, the user texting or missed-calling you) are tried first wherever a provider offers them.
+- **Catch takeovers, not just typos.** Every result carries a `hold` and `riskCaps`: after a new device or another account on a known number, and after a SIM change when a SIM-swap lookup you supply reports one, your app knows to slow down money movement and credential changes for 24 to 72 hours.
 - **Bring your own provider.** Twilio Verify, Vonage, Sinch and Africa's Talking are built in, or write your own adapter in about 40 lines. Mix them per country; the cheapest one that covers a number is used. No lock-in, and no provider can bypass the safety rules.
 - **Safe to try.** Sandbox is the default: fake providers, magic test numbers and a test clock, nothing is sent and nothing is charged. Live mode has to be asked for, with a persistent store and a real key.
 - **Small and auditable.** TypeScript, Node 20+, **zero runtime dependencies**, Apache-2.0. 200+ tests, plus a conformance kit that every adapter, including yours, must pass.
 
 ## Security measures
 
-Every item below is on by default and enforced by the router, not left to the app. The policy values can be tuned ([`docs/LIBRARY_API.md` §6](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md)).
+Every item below is computed by the router and on by default. Your app applies the resulting `hold` and `riskCaps`. The policy values can be tuned ([`docs/LIBRARY_API.md` §6](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md)).
 
 **Account takeover**
-- **SIM-change hold** (72 h, `reversible_only` caps) when a lookup reports the SIM changed after the number was bound. A lookup error means `unknown`, never `unchanged`.
+- **SIM-change hold** (72 h, `reversible_only` caps) when a SIM-swap lookup reports the SIM changed after the number was bound. None of the built-in adapters has a lookup yet, so you supply one; without it `simEpochStatus` is `unknown` and caps stay `reduced`. A lookup error also means `unknown`, never `unchanged`.
 - **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early.
-- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, with a "reply NO" notice where the provider can send one. A NO reply vetoes the verification.
-- **Device-unknown hold** (24 h) when a bound number is re-verified and the app never passed a device key.
+- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, or after MO-SMS or a missed call that no lookup confirms, with a "reply NO" notice where the provider can send one. A NO reply vetoes the verification.
+- **Device-unknown hold** (24 h) when a bound number is re-verified and the binding has no device key (the app never passed one). If the binding has a key and a verification leaves it out, that is a new binding (72 h).
 - **No downgrade:** an account never gets a weaker proof than its strongest one, and a typed code is never accepted in place of a reverse or silent proof.
 - **Damage caps** the app applies during a hold: no new payees, no credential changes, and a daily value limit.
 - **Signup only:** `purpose: "recovery"` is refused and sends nothing, because a phone number alone is not a safe recovery factor.
 - **Roaming rule:** a network change abroad only lowers caps; inside the home country (a likely port) it is a hold.
 
 **Fraud and cost**
-- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows. It stops SMS-pumping fraud from draining your budget.
+- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows if one is configured (otherwise `start` throws `BREAKER_OPEN`). It limits how far SMS-pumping fraud can drain your budget. It counts sends that succeeded, so a send that failed ambiguously (timeout, reset, 5xx) is not counted.
 - **Rate limits:** 5 starts per number per hour, 5 checks per verification, 10-minute expiry.
 - **No duplicate SMS on retry:** a send is retried only when it provably never reached the provider (connection refused, host not found) or on HTTP 429. Never after a timeout, a reset or a 5xx, so a lost response can't bill you twice.
 - **No silent fallback:** a provider failure is reported, never answered by switching to a weaker method.
@@ -92,7 +92,7 @@ Every item below is on by default and enforced by the router, not left to the ap
 
 **Operational safety**
 - **Live mode refuses unsafe setups:** an in-memory store, an `hmacKey` under 32 bytes, or sandbox-only providers are rejected at start-up.
-- **Unsigned callbacks must be authenticated:** a URL token compared in constant time (with rotation) or an IP allowlist. `redactWebhookUrl()` lets you log callback URLs without leaking the token.
+- **Unsigned callbacks are authenticated:** Africa's Talking requires `webhookAuth`, a URL token compared in constant time (with rotation) or an IP allowlist. Only an explicit `insecure_none`, meant for a sandbox behind your own tunnel, opts out. `redactWebhookUrl()` lets you log callback URLs without leaking the token.
 - **Provider conformance kit** (`@promisechain/continuity/testing`): checks error mapping, secret hygiene and that no provider resends after a final error, a 5xx, a timeout or a reset.
 
 ## Keep SMS costs down
@@ -110,17 +110,18 @@ const s = await v.start("+15551234567", {
   context: { purpose: "new_device", accountId: "acct_123" },
   device: { platform: "android", keyHash: "3q2-7wE5Tq3E_Hf2b7yA9Q4u0n2xS1g8mVt6Lp0cKdY" },
 });
-// Same device, verified within reuseMaxAgeDays (default 30): s.method === "reuse", and nothing is sent.
+// Same device, within reuseMaxAgeDays (default 30) of the last verification, once the binding is
+// committed (see below): s.method === "reuse", and nothing is sent.
 ```
 
-Without `device.keyHash` the router cannot recognise a returning device, so every verification goes to a provider and may cost an SMS. The full order the router tries is: reuse, carrier silent check, reverse WhatsApp, WhatsApp code, MO-SMS, missed call, flash call, and SMS code last. A method is used only when a configured provider offers it for that number.
+`reuse` starts only once the binding is committed: the first verification's hold must have ended and your app must call `check` on that verification again (it does that anyway to learn the hold has cleared). While a first verification is still held it counts as a provisional binding, which never enables `reuse`. Without `device.keyHash` the router cannot recognise a returning device, so every verification goes to a provider and may cost an SMS. The full order the router tries is: reuse, carrier silent check, reverse WhatsApp, WhatsApp code, MO-SMS, missed call, flash call, and SMS code last. A method is used only when a configured provider offers it for that number.
 
 ## How it compares
 
 | | Plain SMS one-time code | Continuity |
 |---|---|---|
 | Cost per returning user | one SMS every time | free with `reuse`; SMS only as the last resort |
-| SIM swap | invisible | 72 h hold and capped actions |
+| SIM swap | invisible | 72 h hold and capped actions, with a SIM-swap lookup you supply |
 | Account takeover on a known number | invisible | new-binding hold, no downgrade |
 | SMS-pumping fraud | your bill | per-prefix breaker and rate limits |
 | Phone numbers in your store | usually in the clear | keyed hashes only |
