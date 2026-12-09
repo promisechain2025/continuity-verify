@@ -41,7 +41,7 @@ This roadmap starts from a plain question: **would we use this library ourselves
 |---|---|---|---|---|
 | S1 | G9 | Atomic attempt claim in `check`; then a claim on `finalize` | Claude | PR #10; follow-up proposed |
 | T1 | G5 | npm trusted publishing (OIDC) | Maintainer (npm side), Claude (workflow) | proposed, deadline-driven |
-| H1 | G5, G6 | 0.3.2 hardening: R4, the `package.json` export, the "reply NO" veto covering every held claim, a TTL for the provisional binding record | Grok (all of it), Claude (review) | proposed |
+| H1 | G5, G6 | 0.3.2 hardening: R4, the `package.json` export, the "reply NO" veto covering every held claim (the `prov:` TTL is dropped, see R2) | Grok (all of it), Claude (review) | proposed |
 | R5 | G1 | Live test of each built-in adapter, recorded in the docs | Maintainer (accounts), Claude (runs and fixes) | Twilio done |
 | R1 | G4 | Store adapters for Redis and Postgres, and a store conformance kit | Claude | PR #9 |
 | R2 | G6 | Commit a held claim at `holdUntil` without a second `check` (redesigned below) | Claude (design), Grok (review) | proposed |
