@@ -41,3 +41,15 @@ export {
   type TwilioVerifyServiceInfo,
   type TwilioVerifyServiceAuth,
 } from "./providers/twilio-verify.js";
+export {
+  vonageVerify,
+  VONAGE_VERIFY_BASE_URL,
+  type VonageVerifyConfig,
+  type VonageVerifyProvider,
+} from "./providers/vonage-verify.js";
+export {
+  sinchVerification,
+  SINCH_VERIFICATION_BASE_URL,
+  type SinchVerificationConfig,
+  type SinchVerificationProvider,
+} from "./providers/sinch-verification.js";

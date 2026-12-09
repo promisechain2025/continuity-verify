@@ -1,8 +1,8 @@
-# @promisechain/continuity (v0, sandbox only)
+# @promisechain/continuity (pre-release)
 
 Phone verification with **SMS as the last resort** and the security holds on by default: SIM-change holds, damage caps, no-downgrade, a pumping breaker and the roaming rule. Two calls, the same shape as Twilio Verify. Behaviour follows the design spec [`docs/DESIGN.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/DESIGN.md) and the API doc [`docs/LIBRARY_API.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
-**Status:** pre-release, **sandbox only**, Apache-2.0. Available on npm: [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity). v0 runs in sandbox only: fake providers, nothing is sent and nothing is charged. The first real provider adapter (Africa's Talking) is included but has only been tested against mocked responses; PhonePass and recovery are out of scope.
+**Status:** pre-release, Apache-2.0. Available on npm: [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity). Sandbox is the default: fake providers, nothing is sent and nothing is charged. Live mode exists (persistent store and real providers required) but is not production-hardened. Built-in adapters: Twilio Verify is **live-verified once**; Vonage Verify, Sinch Verification and Africa's Talking are **mock-tested only**. PhonePass and recovery are out of scope.
 
 ## Install
 
@@ -20,10 +20,10 @@ git clone https://github.com/promisechain2025/continuity-verify.git
 cd continuity-verify/packages/continuity
 npm ci
 npm run build
-npm pack            # creates promisechain-continuity-0.1.2.tgz
+npm pack            # creates promisechain-continuity-0.2.0.tgz
 ```
 
-Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.1.2.tgz`.
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.2.0.tgz`.
 
 </details>
 
@@ -126,7 +126,7 @@ app.post("/hooks/at/:token", async (req, res) => {
 
 Covers SMS codes (generated and checked by the adapter), the "reply NO" notice, incoming SMS for reverse MO-SMS and NO replies, inbound voice callbacks for missed calls, and delivery reports (reported, not a proof). Not covered: AT SIM-swap lookup, WhatsApp, USSD. AT does not sign callbacks, so `webhookAuth` (a `url_token` made with `generateWebhookToken()`, or an IP allowlist) is required. Retry caveat: after a timeout or lost response, a retry sends the same code again, so the user may get two identical SMS. Details: [`docs/LIBRARY_API.md` §8a](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
-## Twilio Verify (pre-release adapter)
+## Twilio Verify
 
 ```ts
 import { Continuity, twilioVerify } from "@promisechain/continuity";
@@ -139,7 +139,73 @@ const twilio = twilioVerify({
 const v = new Continuity({ mode: "live", providers: [twilio], store: myPersistentStore, hmacKey });
 ```
 
-Sends the SMS code through Twilio Verify v2 and checks it with `VerificationCheck` (`fetch` only, no SDK). **Pre-release: tested against mocked responses only.** A Twilio trial account can send only to verified numbers (otherwise `INVALID_PHONE`). Verify cannot send the "reply NO" notice, and this adapter has no SIM-swap lookup. Error mapping, helpers and limits: [`docs/LIBRARY_API.md` §8b](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
+Sends the SMS code through Twilio Verify v2 and checks it with `VerificationCheck` (`fetch` only, no SDK). **Live-verified once (2026-12-08, trial account); otherwise tested against mocked responses.** A Twilio trial account can send only to verified numbers (otherwise `INVALID_PHONE`). Verify cannot send the "reply NO" notice, and this adapter has no SIM-swap lookup. Error mapping, helpers and limits: [`docs/LIBRARY_API.md` §8b](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
+
+## Bring your own provider
+
+**You choose the provider.** The library decides which proof to ask for and how long a hold lasts; you decide who delivers the code: a built-in adapter, several mixed, or your own `Provider` (a plain object with `name`, `methods`, `start` and `check`).
+
+```ts
+import { Continuity, type Provider } from "@promisechain/continuity";
+
+const myProvider: Provider = {
+  name: "my-sms",
+  methods: ["sms_code"],
+  async start({ phone, verificationId }) { /* send a code to `phone`, remember it by `verificationId` */ return {}; },
+  async check({ verificationId, code }) { /* compare `code` with what you sent */ return { ok: false }; },
+};
+const v = new Continuity({ mode: "live", providers: [myProvider], store: myPersistentStore, hmacKey });
+```
+
+Mix providers in one list. For each proof the router picks, among providers that declare the method and cover the number's `prefixes`, the cheapest by `cost` (ties go to the first listed):
+
+```ts
+import { Continuity, africastalking, twilioVerify, vonageVerify } from "@promisechain/continuity";
+
+const v = new Continuity({
+  mode: "live",
+  store: myPersistentStore,
+  hmacKey,
+  providers: [
+    africastalking({ username: "myapp", apiKey: "…", sandbox: false, webhookAuth: { mode: "url_token", token: "a-long-random-url-token" }, prefixes: ["+254", "+234"] }),
+    twilioVerify({ accountSid: "AC" + "0".repeat(32), authToken: "…", prefixes: ["+1"] }),
+    vonageVerify({ apiKey: "abcd1234", apiSecret: "…" }), // worldwide: used wherever the others do not cover
+  ],
+});
+```
+
+**A provider cannot bypass the router.** Method choice, holds, damage caps, no-downgrade, rate limits and bindings are all decided by the router; a provider only sends a message and reports whether a code was right.
+
+Test a provider with the exported conformance kit (no network, no test framework needed):
+
+```ts
+import { assertProviderConformance } from "@promisechain/continuity/testing";
+
+await assertProviderConformance(myProvider, {
+  secrets: ["my-api-key"], // no error may contain these
+  sends: () => fakeBackend.sends(), // send requests that reached your fake backend so far
+  arrange: {
+    success: () => (fakeBackend.setMode("ok"), { code: () => fakeBackend.lastCode() }),
+    invalidPhone: () => fakeBackend.setMode("invalidPhone"),
+    authFailure: () => fakeBackend.setMode("authFailure"),
+    rateLimited: () => fakeBackend.setMode("rateLimited"),
+    serverError: () => fakeBackend.setMode("serverError"),
+  },
+});
+```
+
+Full guide, with a 40-line in-house SMS gateway example: [`docs/CUSTOM_PROVIDERS.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/CUSTOM_PROVIDERS.md).
+
+### Built-in adapters (all fetch-only, zero dependencies)
+
+| Adapter | Methods | Status |
+|---|---|---|
+| `twilioVerify()` (Twilio Verify v2) | `sms_code` | **live-verified once** (2026-12-08: one real SMS, `verified: true`, trial account) |
+| `vonageVerify()` (Vonage Verify v2) | `sms_code` | **mock-tested only, not live-verified** |
+| `sinchVerification()` (Sinch Verification, SMS) | `sms_code` | **mock-tested only, not live-verified** |
+| `africastalking()` | `sms_code`, `mo_sms`, `missed_call` | **mock-tested only, not live-verified** |
+
+MessageBird is not included: its old Verify API serves only existing MessageBird accounts, and Bird (its rebrand) has a different API. See the CHANGELOG.
 
 ## Errors
 
