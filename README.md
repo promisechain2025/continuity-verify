@@ -2,7 +2,7 @@
 
 **Phone verification with SMS as the last resort, and the security holds on by default.**
 
-**Status: pre-release. Sandbox by default; Twilio Verify live-verified once, the other adapters mock-tested only. Published on npm as [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity).**
+**Status: pre-release. Sandbox by default. Twilio Verify: live-verified once (2026-12-08, trial). Sinch Verification: live-verified (2026-12-09). Vonage Verify: contract- and conformance-tested, live test pending. Africa's Talking: tested against mocked AT responses and the provider conformance kit, not live-tested because AT delivers only to African numbers. Published on npm as [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity).**
 
 ## What it is
 
@@ -80,7 +80,7 @@ Verify the phone where it matters (signup, a new device, a risky step), not at e
 - **Add your provider:** follow [`docs/CUSTOM_PROVIDERS.md`](docs/CUSTOM_PROVIDERS.md) and run the conformance kit. Pull requests for new adapters are welcome.
 - **Report what you find:** live results from other providers and countries help most. Security issues go through [`SECURITY.md`](SECURITY.md).
 
-**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify is the only adapter tested against the real service; the others are mock-tested. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
+**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify (live-verified once, 2026-12-08, trial) and Sinch Verification (live-verified 2026-12-09) have been run against the real services. Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
 
 ## Install
 

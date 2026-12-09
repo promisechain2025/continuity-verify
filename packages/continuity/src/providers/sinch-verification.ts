@@ -3,7 +3,7 @@ import type { Method, Provider, ProviderCheckRequest, ProviderStartRequest, Prov
 import { makeHttpClient, providerError, redact } from "./http.js";
 
 /**
- * Sinch Verification (SMS) adapter. STATUS: mock-tested only, NOT live-verified. Pre-release.
+ * Sinch Verification (SMS) adapter. STATUS: live-verified (2026-12-09), end to end through the router. Pre-release.
  *
  * Official docs used (checked 2026-12-09):
  *  - Verification API reference (start, report by id, statuses, auth methods): https://developers.sinch.com/docs/verification/api-reference/verification

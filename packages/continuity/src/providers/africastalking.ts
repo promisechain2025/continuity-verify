@@ -17,7 +17,8 @@ import type {
 
 /**
  * Africa's Talking adapter: the first real provider connection.
- * STATUS: mock-tested only, NOT live-verified. Pre-release.
+ * STATUS: tested against mocked AT responses and the provider conformance kit; not live-tested
+ * (AT delivers only to African numbers). Pre-release.
  *
  * Uses the public REST API with `fetch` only (no SDK). Endpoints and callback
  * fields follow developers.africastalking.com:

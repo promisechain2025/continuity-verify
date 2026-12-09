@@ -25,7 +25,7 @@ This roadmap starts from a plain question: **would we use this library ourselves
 
 | # | Gap | Why it matters |
 |---|---|---|
-| G1 | Little live testing | Only Twilio Verify has been run against the real service (2026-12-08, and end to end through the router on 2026-12-09). That run found a real bug: the coded 403 mapping, fixed in 0.3.1. Africa's Talking, Vonage and Sinch are mock-tested only. |
+| G1 | Little live testing | Only Twilio Verify has been run against the real service (2026-12-08, and end to end through the router on 2026-12-09). That run found a real bug: the coded 403 mapping, fixed in 0.3.1. Sinch was live-verified on 2026-12-09. Vonage is contract- and conformance-tested, with a live test pending. Africa's Talking is tested against mocked AT responses and the conformance kit, and not live-tested, because AT delivers only to African numbers. |
 | G2 | No SIM-swap lookup adapter | An optional extra signal is missing, so `simEpochStatus` stays `unknown` and caps stay `reduced`. Device binding still works without it. |
 | G3 | Small savings outside Africa | There is no live adapter for carrier silent checks, WhatsApp or flash calls. Outside Africa, the savings come from SMS plus `reuse`. |
 | G4 | No persistent store adapter | Live mode needs a shared persistent `Store`, so every integrator writes one, including an atomic `incr` with TTL. That is a likely source of bugs. |
@@ -125,7 +125,7 @@ Later and optional, because it is not the product's focus and access is gated. F
   - Coverage is FR, DE, ES, NL, UK, BR, CO, CA and US; nothing in Africa.
   - An exact `last_sim_swap_date` comes back only for GB, DE, ES and NL. Elsewhere there is a `swapped_in_period` boolean, so the adapter needs a stated rule for "swapped in the period, no date".
 - **Vonage SIM Swap** is the CAMARA standard (`check`, `retrieve-date`). It needs a per-user operator token, not a plain API key. A **generic CAMARA adapter** with a token function the integrator supplies would cover Vonage, Deutsche Telekom and others.
-- First deliverable: mock-tested against the documented response shapes and marked not live-verified, like Vonage and Sinch today. An unsupported country or carrier returns "unknown", never "unchanged".
+- First deliverable: mock-tested against the documented response shapes and marked as not yet live-verified, like Vonage today. An unsupported country or carrier returns "unknown", never "unchanged".
 
 ### R7. Stability (G5)
 - **Now:**

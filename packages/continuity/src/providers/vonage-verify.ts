@@ -4,7 +4,7 @@ import type { Method, Provider, ProviderCheckRequest, ProviderStartRequest, Prov
 import { makeHttpClient, providerError, redact } from "./http.js";
 
 /**
- * Vonage Verify v2 adapter. STATUS: mock-tested only, NOT live-verified. Pre-release.
+ * Vonage Verify v2 adapter. STATUS: contract- and conformance-tested; live test pending. Pre-release.
  *
  * Official docs used (checked 2026-12-09):
  *  - API reference (endpoints, JSON bodies, Basic auth): https://developer.vonage.com/en/api/verify.v2
