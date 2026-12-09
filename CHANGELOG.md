@@ -4,6 +4,10 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.3.2] - 2026-12-09 (pre-release)
+
 ### Security
 - **The attempt limit could be exceeded with parallel `check` calls.** `check` read the verification, asked the provider, and only then saved the new attempt count. Overlapping calls all saw the same count: in a test with a provider that answers in 20 ms, 50 parallel wrong codes reached the provider 50 times instead of 5. This happens in a single process, not only across instances. Each `check` now claims its attempt with the store's atomic `incr` before asking the provider. Over the limit, the verification is closed with `TOO_MANY_ATTEMPTS`. Sequential behaviour is unchanged. Found by Grok's review of the roadmap (PR #8). Affects 0.3.1 and earlier.
 
