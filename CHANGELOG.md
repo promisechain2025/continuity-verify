@@ -56,6 +56,7 @@ From two adversarial review rounds on 2026-12-09 (six reviewer agents and an ext
 - E.164 canonicalisation (trunk-zero variants are separate numbers), a global daily SMS cap, Twilio `verifySid` across instances, provider error mapping and packaging items, and the store adapter findings on #9 (Postgres `incr` under REPEATABLE READ / SERIALIZABLE, TTL bounds in the Redis script).
 - The veto words are English only and not configurable per locale, and Africa's Talking callbacks are not deduplicated by provider id, so a redelivered old NO can veto a newer held claim on the number.
 - The lookup cache can be stampeded by parallel first claims (a few extra paid lookups).
+- No start-up warning when no configured provider can send the notice (Twilio Verify, Vonage, Sinch); apps notify from `hold.started`.
 - After a SIM swap, the attacker receives the notice and can reply NO, cancelling the owner's held claims. That is inherent in using the number as the channel.
 
 ## [0.3.2] - 2026-12-09 (pre-release)
