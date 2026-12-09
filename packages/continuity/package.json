@@ -1,7 +1,7 @@
 {
   "name": "@promisechain/continuity",
-  "version": "0.1.2",
-  "description": "SMS-last phone verification router with SIM-swap holds, damage caps and no-downgrade on by default (pre-release: sandbox only).",
+  "version": "0.2.0",
+  "description": "SMS-last phone verification router with SIM-swap holds, damage caps and no-downgrade on by default (pre-release).",
   "license": "Apache-2.0",
   "keywords": [
     "otp",
@@ -31,6 +31,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
     }
   },
   "files": [

@@ -206,9 +206,9 @@ The router passes an adapter's `ContinuityError` through with its own code (prev
 
 **Pumping breaker and holds** are the router's and apply unchanged: the breaker counts each SMS-code start and, when tripped, moves the prefix to MO-SMS or missed call (AT then sends nothing); SMS-code and unconfirmed MO-SMS / missed-call proofs get the 24 h weak-proof hold and the notice.
 
-### 8b. Twilio Verify adapter (pre-release, not yet used against the live API in a release)
+### 8b. Twilio Verify adapter (live-verified once)
 
-`twilioVerify(config)` returns a `Provider` for the `sms_code` method that talks to Twilio's **Verify v2** REST API with `fetch` and HTTP basic auth (no SDK, zero runtime dependencies). Twilio generates, sends and checks the code, so the adapter keeps no code state. It is not marked sandbox-only, so it can be used in live mode. It has only been tested against mocked responses; treat it as pre-release.
+`twilioVerify(config)` returns a `Provider` for the `sms_code` method that talks to Twilio's **Verify v2** REST API with `fetch` and HTTP basic auth (no SDK, zero runtime dependencies). Twilio generates, sends and checks the code, so the adapter keeps no code state. It is not marked sandbox-only, so it can be used in live mode. **Status: live-verified once** (2026-12-08, 8:47 PM CT: one real SMS to the maintainer's phone through a Twilio trial account; the check returned `verified: true`). Everything else, including every error mapping below, is tested against mocked responses only. Not load-tested.
 
 ```ts
 import { Continuity, twilioVerify } from "@promisechain/continuity";
@@ -246,6 +246,42 @@ Limits, stated plainly:
 - **No SIM-swap lookup** (`lookupSimSwap`) in this adapter, so the SIM status is `unknown` and caps stay `reduced`.
 - **Retries on `start`** (default 1, for network errors, timeouts, 429 without a per-number code, and 5xx) can send the same user two codes if the first response was lost. Use `maxRetries: 0` to rule that out. `check` is not retried on network errors, because the code may already have been approved.
 - Twilio Verify's own limits apply (for example 5 sends per number per 10 minutes). The router's pumping breaker counts only the library's own `sms_code` starts.
+
+### 8c. Vonage Verify v2 adapter (mock-tested only, not live-verified)
+
+`vonageVerify({ apiKey, apiSecret, brand?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through Vonage Verify v2 (`POST https://api.nexmo.com/v2/verify` with a single `sms` channel in the workflow, then `POST /v2/verify/{request_id}` with the code; HTTP Basic auth). Vonage generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developer.vonage.com/en/api/verify.v2> and <https://developer.vonage.com/en/api-errors>.
+
+| Vonage answer | Library error |
+|---|---|
+| `invalid-params` naming the `to` number (or its detail mentions a number) | `INVALID_PHONE` |
+| `throttled` / HTTP 429 | `RATE_LIMITED` |
+| `concurrent` (one in-flight verification per number) | `RATE_LIMITED`, `retryAfter` 60 |
+| `expired` (too many wrong codes) on check | `TOO_MANY_ATTEMPTS` |
+| `unauthorized`, `forbidden`, `invalid-api-key`, `unprovisioned`, `account-suspended`, `low-balance` | `PROVIDER_ERROR` |
+| check: `invalid-code`, `request-not-found`, `not-found` | not an error: `{ ok: false }` |
+
+Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, WhatsApp and voice workflows are not used. The adapter has not seen Vonage's real answer for an invalid number (it reads the `to` hint from the problem body); report any difference.
+
+### 8d. Sinch Verification adapter, SMS (mock-tested only, not live-verified)
+
+`sinchVerification({ applicationKey, applicationSecret, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>.
+
+| Sinch answer | Library error |
+|---|---|
+| `40001`, `40002`, `40005`, `40300` (blacklisted), `42201` (no route) | `INVALID_PHONE` |
+| `42901` (same number too quickly), `42900`, HTTP 429 | `RATE_LIMITED` |
+| `401` / `401xx` (bad auth), `40200` (no credit), `5xx` | `PROVIDER_ERROR` |
+| check: status `SUCCESSFUL` | `{ ok: true }` |
+| check: `FAIL`, `PENDING`, `DENIED`, `ABORTED`, error `40003` (wrong code), `40400` (unknown id) | `{ ok: false }` |
+| check: status `ERROR` | `PROVIDER_ERROR` |
+
+**Basic authentication only.** Sinch recommends application-signed requests for production; they are not implemented, and an app whose minimum authentication level is "signed" will be refused (`PROVIDER_ERROR`). No `sendNotice`, no SIM lookup, no callbacks.
+
+### 8e. Your own provider, and the conformance kit
+
+Any object that implements `Provider` can go in `providers: [...]`, mixed freely with the built-ins. The router picks, per proof, the cheapest provider that declares the method and covers the number. All safety decisions stay in the router. See [`CUSTOM_PROVIDERS.md`](CUSTOM_PROVIDERS.md) for the contract, a 40-line worked example, mixing rules and the adapter status table.
+
+`@promisechain/continuity/testing` exports `runProviderConformance(provider, options)` (returns a report), `assertProviderConformance(provider, options)` (throws on failure) and `formatConformanceReport(report)`. It checks the provider's declared shape, that `start` returns a valid result and sends exactly one code, that `check` accepts the right code and rejects wrong, missing, non-numeric and unknown-reference codes, that backend failures become `ContinuityError`s with the right code, that no secret or phone number appears in an error message, and that a final error (bad number, bad credentials) is not retried into a duplicate send.
 
 ## 9. Webhooks and events
 

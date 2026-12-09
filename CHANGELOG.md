@@ -4,9 +4,25 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09 (pre-release)
+
+The theme: **the provider is chosen by you**, with built-in defaults and room to extend.
+
 ### Added
-- **Twilio Verify adapter** (`twilioVerify(config)`), pre-release, `fetch` only (no SDK): SMS codes through Verify v2 `Verifications`, checked with `VerificationCheck`; Twilio error codes mapped to `INVALID_PHONE` (including `21608` trial-unverified and `60200`), `RATE_LIMITED`, `TOO_MANY_ATTEMPTS` and `PROVIDER_ERROR`. Optional `verifySid`; without it the first `start` finds or creates a service by name. Helpers `findTwilioVerifyService`, `createTwilioVerifyService`, `ensureTwilioVerifyService`. Tests use a mocked `fetch` only.
-- Not included: "reply NO" notice (Verify sends only its own template), SIM-swap lookup, WhatsApp channel.
+- **Bring your own provider.** New guide [`docs/CUSTOM_PROVIDERS.md`](docs/CUSTOM_PROVIDERS.md) and a README section: the `Provider` interface, error mapping, a 40-line worked example (an in-house HTTP SMS gateway), how mixed `providers: [...]` are routed (by method, `prefixes`, then cheapest `cost`, ties to the first listed, no fail-over), and a plain statement that the router keeps every safety decision (method choice, holds, caps, no-downgrade) so a provider cannot bypass them. The README and guide examples are compiled and run by the test suite.
+- **Provider conformance kit**, exported as `@promisechain/continuity/testing`: `runProviderConformance`, `assertProviderConformance`, `formatConformanceReport`. It checks the declared shape, the `start` result and a single send, that `check` accepts the right code and rejects wrong, missing, non-numeric and unknown-reference codes, that backend failures map to `ContinuityError` codes, that no secret or phone number leaks into an error message, and that final errors do not cause a duplicate send. CI runs it against the sandbox fake, Africa's Talking, Twilio, Vonage and Sinch (all mocked) and against the guide's worked example, and checks that it fails deliberately broken providers.
+- **Twilio Verify adapter** (`twilioVerify(config)`), `fetch` only (no SDK): SMS codes through Verify v2 `Verifications`, checked with `VerificationCheck`; Twilio error codes mapped to `INVALID_PHONE` (including `21608` trial-unverified and `60200`), `RATE_LIMITED`, `TOO_MANY_ATTEMPTS` and `PROVIDER_ERROR`. Optional `verifySid`; without it the first `start` finds or creates a service by name. Helpers `findTwilioVerifyService`, `createTwilioVerifyService`, `ensureTwilioVerifyService`. **Live-verified once** (2026-12-08: one real SMS through a Twilio trial account, check returned `verified: true`); the rest is mock-tested.
+- **Vonage Verify v2 adapter** (`vonageVerify(config)`), `fetch` only: one `sms` channel, Basic auth, RFC 7807 errors mapped to library errors. **Mock-tested only, not live-verified.**
+- **Sinch Verification adapter, SMS** (`sinchVerification(config)`), `fetch` only: start and report-by-id, Basic auth, Sinch error codes mapped to library errors. **Mock-tested only, not live-verified.** Application-signed requests are not implemented.
+- Not included in these adapters: the "reply NO" notice (the vendors send only their own template), SIM-swap lookup, callbacks, WhatsApp and voice channels.
+
+### Changed
+- Africa's Talking is now labelled in the docs and source as **mock-tested only, not live-verified**.
+- Error messages built from a vendor's text (Twilio) now have phone-number-like digits removed.
+- The READMEs no longer say "sandbox only": sandbox is the default, live mode exists, and each adapter's real status is stated.
+
+### Not included
+- **MessageBird / Bird.** MessageBird rebranded as Bird in February 2024. The old MessageBird Verify API (`rest.messagebird.com`) keeps working only for existing MessageBird accounts (Bird now calls that platform the "Connectivity Platform"); a new account at bird.com gets a different API (`api.bird.com`, `AccessKey` auth, workspace-scoped Verify, available to all workspaces since July 2026) with its own keys that do not work on the old API. Building the legacy adapter would only serve people who already have an old account, and the new Bird Verify is a separate adapter that needs its own live check, so neither is shipped now.
 
 ## [0.1.2] - 2026-12-08 (pre-release, sandbox only)
 

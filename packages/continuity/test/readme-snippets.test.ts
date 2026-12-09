@@ -18,6 +18,21 @@ const quickstarts = {
   "root README": tsBlocks(join(repoRoot, "README.md"))[0]!,
   "package README": tsBlocks(join(pkgDir, "README.md"))[0]!,
 };
+const PRELUDE = [
+  'import type { Store } from "@promisechain/continuity";',
+  "declare const myPersistentStore: Store;",
+  "declare const hmacKey: Uint8Array;",
+  "declare const app: { post(path: string, handler: (req: any, res: any) => Promise<void>): void };",
+  "",
+].join("\n");
+
+/** Names a README example uses without defining; declared only when the example does not define them. */
+function preludeFor(block: string): string {
+  const extra: string[] = [];
+  if (/\bmyProvider\b/.test(block) && !/const myProvider\b/.test(block)) extra.push('import type { Provider } from "@promisechain/continuity";', "declare const myProvider: Provider;");
+  if (/\bfakeBackend\b/.test(block)) extra.push("declare const fakeBackend: { sends(): number; setMode(m: string): void; lastCode(): string };");
+  return PRELUDE + extra.join("\n") + "\n";
+}
 const atSnippet = tsBlocks(join(pkgDir, "README.md")).find((b) => b.includes("africastalking("))!;
 
 /**
@@ -40,7 +55,10 @@ function makeProject(): string {
         skipLibCheck: true,
         types: ["node"],
         typeRoots: [join(pkgDir, "node_modules", "@types")],
-        paths: { "@promisechain/continuity": [join(pkgDir, "src", "index.ts")] },
+        paths: {
+          "@promisechain/continuity": [join(pkgDir, "src", "index.ts")],
+          "@promisechain/continuity/testing": [join(pkgDir, "src", "testing.ts")],
+        },
       },
       include: ["*.ts"],
     }),
@@ -110,5 +128,76 @@ describe("README snippets", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("every other package README ts example type-checks (placeholders come from a shared prelude)", () => {
+    const blocks = tsBlocks(join(pkgDir, "README.md")).slice(1);
+    expect(blocks.length).toBeGreaterThanOrEqual(5);
+    const dir = makeProject();
+    try {
+      blocks.forEach((b, i) => writeFileSync(join(dir, `readme-${i}.ts`), preludeFor(b) + b));
+      const tc = typecheck(dir);
+      expect(tc.output).toBe("");
+      expect(tc.ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the README 'Bring your own provider' section exists and states the router keeps the safety decisions", () => {
+    const md = readFileSync(join(pkgDir, "README.md"), "utf8");
+    expect(md).toContain("## Bring your own provider");
+    expect(md).toMatch(/cannot bypass the router/);
+    expect(md).toContain("@promisechain/continuity/testing");
+    expect(md).toContain("docs/CUSTOM_PROVIDERS.md");
+  });
+});
+
+describe("docs/CUSTOM_PROVIDERS.md examples", () => {
+  const docBlocks = tsBlocks(join(repoRoot, "docs", "CUSTOM_PROVIDERS.md"));
+
+  it("all examples type-check, with the worked example as ./acme-sms", () => {
+    const worked = docBlocks.find((b) => b.includes("export function acmeSms("))!;
+    expect(worked).toBeDefined();
+    expect(worked.split("\n").length).toBeLessThanOrEqual(45); // "about 40 lines"
+    const dir = makeProject();
+    try {
+      writeFileSync(join(dir, "acme-sms.ts"), worked);
+      docBlocks.forEach((b, i) => {
+        if (b !== worked) writeFileSync(join(dir, `doc-${i}.ts`), b);
+      });
+      const tc = typecheck(dir);
+      expect(tc.output).toBe("");
+      expect(tc.ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the worked example passes the conformance kit exactly as the guide shows it", async () => {
+    const worked = docBlocks.find((b) => b.includes("export function acmeSms("))!;
+    const conf = docBlocks.find((b) => b.includes("export async function checkAcmeSms("))!;
+    const dir = makeProject();
+    const realFetch = globalThis.fetch;
+    try {
+      writeFileSync(join(dir, "acme-sms.ts"), worked);
+      writeFileSync(join(dir, "conformance.ts"), conf);
+      const mod = await import(pathToFileURL(join(dir, "conformance.ts")).href);
+      const report = await mod.checkAcmeSms();
+      expect(report.passed).toBe(true);
+      expect(report.results.filter((r: { status: string }) => r.status === "skip")).toEqual([]);
+      expect(report.results.length).toBeGreaterThanOrEqual(15);
+    } finally {
+      globalThis.fetch = realFetch;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("states the key promises plainly", () => {
+    const md = readFileSync(join(repoRoot, "docs", "CUSTOM_PROVIDERS.md"), "utf8");
+    expect(md).toMatch(/\*\*You choose the provider\.\*\*/);
+    expect(md).toMatch(/All safety decisions stay in the router/);
+    expect(md).toMatch(/Live-verified once/);
+    expect(md).toMatch(/Mock-tested only, not live-verified/);
   });
 });

@@ -1,5 +1,6 @@
 import { ContinuityError } from "../errors.js";
 import { isE164 } from "../phone.js";
+import { redact } from "./http.js";
 import type {
   Method,
   Provider,
@@ -9,7 +10,12 @@ import type {
 } from "../types.js";
 
 /**
- * Twilio Verify adapter (pre-release, sandbox-tested only with mocked responses).
+ * Twilio Verify adapter. STATUS: live-verified once (2026-12-08: one real SMS to the maintainer's
+ * phone through a Twilio trial account, check returned verified=true); everything else is mock-tested.
+ * Pre-release.
+ *
+ * Official docs: https://www.twilio.com/docs/verify/api (Verification: .../verification, VerificationCheck: .../verification-check,
+ * errors: https://www.twilio.com/docs/api/errors).
  *
  * Uses the public Verify v2 REST API with `fetch` and HTTP basic auth only (no SDK):
  *  - start: POST /v2/Services/{ServiceSid}/Verifications   (To, Channel=sms)
@@ -98,7 +104,7 @@ function twilioErrorBody(text: string): { code?: number; message?: string } {
     const j = JSON.parse(text) as { code?: unknown; message?: unknown };
     const out: { code?: number; message?: string } = {};
     if (typeof j.code === "number") out.code = j.code;
-    if (typeof j.message === "string") out.message = j.message.slice(0, 200);
+    if (typeof j.message === "string") out.message = redact(j.message, 200);
     return out;
   } catch {
     return {};
