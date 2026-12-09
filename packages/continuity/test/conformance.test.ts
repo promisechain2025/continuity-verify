@@ -43,6 +43,8 @@ function optionsFor(b: FakeBackend, secrets: string[]): ConformanceOptions {
       authFailure: () => b.setMode("authFailure"),
       rateLimited: () => b.setMode("rateLimited"),
       serverError: () => b.setMode("serverError"),
+      timeout: () => b.setMode("timeout"),
+      connectionReset: () => b.setMode("connectionReset"),
     },
   };
 }
@@ -124,10 +126,10 @@ describe("provider conformance kit: built-in adapters against mocked backends", 
 describe("provider conformance kit: it catches broken providers", () => {
   const SECRET = "super-secret-key-1234";
   /** A deliberately bad provider, wired to a tiny in-memory backend. */
-  function badProvider(over: Partial<Provider> & { mode?: "raw" | "leak" | "dupe" | "badshape" } = {}) {
+  function badProvider(over: Partial<Provider> & { mode?: "raw" | "leak" | "dupe" | "resend" | "badshape" } = {}) {
     let sends = 0;
     let code = "";
-    let failing: "none" | "invalidPhone" | "authFailure" | "rateLimited" | "serverError" = "none";
+    let failing: "none" | "invalidPhone" | "authFailure" | "rateLimited" | "serverError" | "timeout" | "connectionReset" = "none";
     const mode = over.mode;
     const p: Provider = {
       name: "bad",
@@ -137,9 +139,10 @@ describe("provider conformance kit: it catches broken providers", () => {
         if (failing !== "none") {
           sends++;
           if (mode === "dupe") sends++; // retries a final error: a second send
+          if (mode === "resend" && ["serverError", "timeout", "connectionReset"].includes(failing)) sends++; // retries an ambiguous failure
           if (mode === "raw") throw new TypeError("boom");
           const msg = mode === "leak" ? `failed for ${req.phone} with key ${SECRET}` : "failed";
-          const codeFor = { invalidPhone: "INVALID_PHONE", authFailure: "PROVIDER_ERROR", rateLimited: "RATE_LIMITED", serverError: "PROVIDER_ERROR" } as const;
+          const codeFor = { invalidPhone: "INVALID_PHONE", authFailure: "PROVIDER_ERROR", rateLimited: "RATE_LIMITED", serverError: "PROVIDER_ERROR", timeout: "PROVIDER_ERROR", connectionReset: "PROVIDER_ERROR" } as const;
           throw new ContinuityError(codeFor[failing], msg);
         }
         sends++;
@@ -160,6 +163,8 @@ describe("provider conformance kit: it catches broken providers", () => {
         authFailure: () => void (failing = "authFailure"),
         rateLimited: () => void (failing = "rateLimited"),
         serverError: () => void (failing = "serverError"),
+        timeout: () => void (failing = "timeout"),
+        connectionReset: () => void (failing = "connectionReset"),
       },
     };
     return { p, opts };
@@ -189,6 +194,12 @@ describe("provider conformance kit: it catches broken providers", () => {
     const f = failed(await runProviderConformance(p, opts));
     expect(f).toContain("errors.invalid_phone.no_duplicate_send");
     expect(f).toContain("errors.auth_failure.no_duplicate_send");
+  });
+
+  it("flags a resend after a 5xx, a timeout or a reset (the first message may already be out)", async () => {
+    const { p, opts } = badProvider({ mode: "resend" });
+    const f = failed(await runProviderConformance(p, opts));
+    expect(f).toEqual(["errors.server_error.no_duplicate_send", "errors.timeout.no_duplicate_send", "errors.connection_reset.no_duplicate_send"]);
   });
 
   it("flags a bad start result shape", async () => {

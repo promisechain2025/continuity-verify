@@ -76,7 +76,7 @@ export function acmeSms(cfg: { url: string; token: string; macKey: string; store
         body: JSON.stringify({ to: phone, text: `${code} is your Acme code. Never share it.` }),
       }).catch(() => undefined);
       if (res?.ok) return {};
-      await cfg.store.del(`acme:${verificationId}`); // nothing was sent, so no code can be checked
+      await cfg.store.del(`acme:${verificationId}`); // a failed start leaves the router nothing to check this code against
       if (!res) throw fail("PROVIDER_ERROR", "gateway unreachable");
       if (res.status === 400) throw fail("INVALID_PHONE", "gateway refused the number");
       if (res.status === 429) throw fail("RATE_LIMITED", "gateway rate limit");
@@ -175,9 +175,10 @@ It checks that:
 | `check.accepts_right_code` / `check.rejects_wrong_code` | the right code is accepted; a wrong one gives `{ ok: false }` without throwing |
 | `check.rejects_garbage` | a missing, non-numeric or unknown-reference code is never accepted |
 | `start.rejects_bad_phone` | a non-E.164 number is `INVALID_PHONE` and nothing is sent |
-| `errors.invalid_phone`, `errors.auth_failure`, `errors.rate_limited`, `errors.server_error` | each backend failure becomes a `ContinuityError` with an allowed code |
+| `errors.invalid_phone`, `errors.auth_failure`, `errors.rate_limited`, `errors.server_error`, `errors.timeout`, `errors.connection_reset` | each backend failure becomes a `ContinuityError` with an allowed code |
 | `errors.*.no_secret_leak` | no configured secret, and not the phone number, appears in the error |
 | `errors.invalid_phone.no_duplicate_send`, `errors.auth_failure.no_duplicate_send` | a final error is not retried: at most one send request reaches the backend |
+| `errors.server_error.no_duplicate_send`, `errors.timeout.no_duplicate_send`, `errors.connection_reset.no_duplicate_send` | a send that may have gone out (5xx, lost answer, reset after sending) is not retried: at most one send request reaches the backend |
 
 You tell the kit how to drive your backend. This runs the worked example above against a fake gateway:
 
@@ -187,14 +188,18 @@ import { assertProviderConformance } from "@promisechain/continuity/testing";
 import { acmeSms } from "./acme-sms.js";
 
 export async function checkAcmeSms() {
-  let mode: "ok" | "badNumber" | "denied" | "limited" | "down" = "ok";
+  let mode: "ok" | "badNumber" | "denied" | "limited" | "down" | "timeout" | "reset" = "ok";
   let sends = 0;
   let lastText = "";
   // A fake gateway standing in for POST {url}/send.
   globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
     sends++;
     lastText = JSON.parse(init.body).text;
-    return new Response("{}", { status: { ok: 200, badNumber: 400, denied: 401, limited: 429, down: 503 }[mode] });
+    // The request arrived, then the answer was lost: the SMS may be out.
+    if (mode === "timeout") throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    if (mode === "reset") throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    const status: Record<string, number> = { ok: 200, badNumber: 400, denied: 401, limited: 429, down: 503 };
+    return new Response("{}", { status: status[mode] });
   }) as typeof fetch;
 
   const token = "gateway-token-1234";
@@ -210,6 +215,8 @@ export async function checkAcmeSms() {
       authFailure: () => void (mode = "denied"),
       rateLimited: () => void (mode = "limited"),
       serverError: () => void (mode = "down"),
+      timeout: () => void (mode = "timeout"),
+      connectionReset: () => void (mode = "reset"),
     },
   });
 }
