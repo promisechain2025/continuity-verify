@@ -4,6 +4,10 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+### Added
+- **Twilio Verify adapter** (`twilioVerify(config)`), pre-release, `fetch` only (no SDK): SMS codes through Verify v2 `Verifications`, checked with `VerificationCheck`; Twilio error codes mapped to `INVALID_PHONE` (including `21608` trial-unverified and `60200`), `RATE_LIMITED`, `TOO_MANY_ATTEMPTS` and `PROVIDER_ERROR`. Optional `verifySid`; without it the first `start` finds or creates a service by name. Helpers `findTwilioVerifyService`, `createTwilioVerifyService`, `ensureTwilioVerifyService`. Tests use a mocked `fetch` only.
+- Not included: "reply NO" notice (Verify sends only its own template), SIM-swap lookup, WhatsApp channel.
+
 ## [0.1.2] - 2026-12-08 (pre-release, sandbox only)
 
 ### Fixed
