@@ -387,7 +387,16 @@ export class Continuity {
           await this.close(rec, "failed");
           throw new ContinuityError("TOO_MANY_ATTEMPTS", "too many attempts; start a new one");
         }
-        rec.attempts += 1;
+        // Claim the attempt atomically before asking the provider. `rec` was read before this
+        // call and is saved only after the provider answers, so parallel checks would all see the
+        // same count; the store's atomic incr gives each call its own attempt number.
+        const attempt = await this.store.incr(`att:${rec.id}`, this.inFlightTtl(rec, now));
+        if (attempt > this.policy.maxAttempts) {
+          rec.attempts = Math.max(rec.attempts, this.policy.maxAttempts);
+          await this.close(rec, "failed");
+          throw new ContinuityError("TOO_MANY_ATTEMPTS", "too many attempts; start a new one");
+        }
+        rec.attempts = Math.max(rec.attempts + 1, attempt);
         const provider = this.providerNamed(rec.provider);
         let ok = false;
         try {
