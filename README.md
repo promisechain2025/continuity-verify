@@ -157,6 +157,7 @@ The default mode is **sandbox**: fake providers, nothing is sent, nothing is cha
 | [`docs/LIBRARY_API.md`](docs/LIBRARY_API.md) | The developer-facing API |
 | [`docs/CUSTOM_PROVIDERS.md`](docs/CUSTOM_PROVIDERS.md) | Bring your own provider: the interface, a worked example, mixing providers, the conformance kit, adapter status |
 | [`packages/continuity/README.md`](packages/continuity/README.md) | Library README |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Would we use it ourselves, the gaps, and the work that closes them |
 | [`CHANGELOG.md`](CHANGELOG.md) | Changes |
 | [`LICENSES.md`](LICENSES.md) | Licences: Apache-2.0 for code, CC BY 4.0 for docs and spec |
 
