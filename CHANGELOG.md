@@ -12,7 +12,8 @@ Fixes from the review of the Africa's Talking adapter (continuity PR #9).
 
 ### Added
 - **Webhook token rotation:** `webhookAuth: { mode: "url_token", token: [newToken, oldToken] }`. Every token must be at least 16 characters; all are compared in constant time.
-- **`redactWebhookUrl(url)`** replaces the URL token (`?token=` or the last path segment) with `[redacted]`, so a callback URL can be logged without leaking the secret.
+- **`redactWebhookUrl(url, { secrets? })`** makes a callback URL safe to log: it redacts every `token` query value (any letter case), the last path segment, any user name or password, and the given secrets wherever they appear.
+- Twilio `60212` and Sinch `42901` (per-number limits) are final: mapped to `RATE_LIMITED` without a retry.
 
 ## [0.2.0] - 2026-12-09 (pre-release)
 

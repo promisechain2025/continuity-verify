@@ -59,8 +59,19 @@ const NOT_SENT_CODES = new Set([
 ]);
 
 export function neverReachedServer(e: unknown): boolean {
-  const code = (e as { cause?: { code?: unknown } } | undefined)?.cause?.code;
-  return typeof code === "string" && NOT_SENT_CODES.has(code);
+  // Look through the `cause` chain and through AggregateError members (Node's
+  // happy-eyeballs connect can report one error per address tried). Depth-bounded.
+  // An AggregateError counts only when every member it carries is a not-sent code.
+  const seen = new Set<unknown>();
+  const walk = (x: unknown, depth: number): boolean => {
+    if (!x || typeof x !== "object" || depth > 5 || seen.has(x)) return false;
+    seen.add(x);
+    const o = x as { code?: unknown; cause?: unknown; errors?: unknown };
+    if (typeof o.code === "string" && NOT_SENT_CODES.has(o.code)) return true;
+    if (Array.isArray(o.errors) && o.errors.length > 0 && o.errors.every((m) => walk(m, depth + 1))) return true;
+    return walk(o.cause, depth + 1);
+  };
+  return walk((e as { cause?: unknown } | undefined)?.cause, 0);
 }
 
 /**

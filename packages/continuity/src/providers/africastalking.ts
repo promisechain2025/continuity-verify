@@ -479,6 +479,9 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
             if (sent.messageId) await store.set(`at:code:${req.verificationId}`, { ...rec, messageId: sent.messageId }, ttlMinutes * 60_000);
             return sent.messageId ? { ref: sent.messageId } : {};
           } catch (e) {
+            // The router saves nothing and returns no verification id when start throws,
+            // so a kept code could never be checked: drop it. If AT did send the SMS
+            // (timeout, reset or 5xx), that code is unusable and the user starts again.
             await store.del(`at:code:${req.verificationId}`);
             throw e;
           }
@@ -576,25 +579,41 @@ export function generateWebhookToken(): string {
 }
 
 /**
- * Returns `url` with any `token` query value and the last path segment replaced by
- * "[redacted]". Use it before logging a callback URL in url_token mode, since the
- * token in the URL is the callback's only credential.
+ * Returns `url` safe to log in url_token mode, where the token in the URL is the
+ * callback's only credential. It always replaces, with "[redacted]":
+ * - the value of every query parameter named `token` (any letter case);
+ * - the last non-empty path segment;
+ * - any user name and password in the URL.
+ * Pass the accepted tokens as `secrets` to also redact them wherever else they appear
+ * (for example a token that is not the last path segment). Relative URLs stay relative;
+ * a URL that can't be parsed becomes "[unparseable url]".
  */
-export function redactWebhookUrl(url: string): string {
+export function redactWebhookUrl(url: string, opts: { secrets?: readonly string[] } = {}): string {
+  const R = "[redacted]";
   try {
-    const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(url);
-    const u = new URL(url, "http://placeholder.invalid");
-    if (u.searchParams.has("token")) u.searchParams.set("token", "[redacted]");
-    else {
-      const segs = u.pathname.split("/");
-      for (let i = segs.length - 1; i >= 0; i--) {
-        if (segs[i]) {
-          segs[i] = "[redacted]";
-          break;
-        }
-      }
-      u.pathname = segs.join("/");
+    let input = url;
+    for (const secret of opts.secrets ?? []) {
+      if (typeof secret !== "string" || !secret) continue;
+      for (const form of new Set([secret, encodeURIComponent(secret)])) input = input.split(form).join(R);
     }
+    const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(input);
+    const u = new URL(input, "http://placeholder.invalid");
+    u.username = "";
+    u.password = "";
+    const params = [...u.searchParams];
+    if (params.some(([k]) => k.toLowerCase() === "token")) {
+      const q = new URLSearchParams();
+      for (const [k, v] of params) q.append(k, k.toLowerCase() === "token" ? R : v);
+      u.search = q.toString();
+    }
+    const segs = u.pathname.split("/");
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (segs[i]) {
+        segs[i] = R;
+        break;
+      }
+    }
+    u.pathname = segs.join("/");
     const out = decodeURI(u.toString());
     return absolute ? out : out.replace("http://placeholder.invalid", "");
   } catch {

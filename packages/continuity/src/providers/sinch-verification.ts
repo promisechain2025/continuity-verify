@@ -37,7 +37,7 @@ export interface SinchVerificationConfig {
   prefixes?: string[];
   /** Per-method cost in USD for least-cost routing. */
   cost?: Partial<Record<Method, number>>;
-  /** Retries after the first try for network errors, timeouts, HTTP 429 and 5xx on `start`. Default 1; use 0 to never risk a second SMS. */
+  /** Retries after the first try. Default 1. A send (`start`) is retried only if it never reached the vendor (connection refused, host not found, DNS failure, network unreachable) or on HTTP 429, never after a timeout, a reset or a 5xx. */
   maxRetries?: number;
   /** Per-request timeout. Default 10 000 ms. */
   timeoutMs?: number;
@@ -128,6 +128,8 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
         ...(cfg.locale ? { headers: { "Accept-Language": cfg.locale } } : {}),
         // Sends an SMS: never retried after it may have reached Sinch.
         retry: "send",
+        // 42901 is a per-number velocity limit: a retry 250 ms later can't lift it.
+        isFinal: (status, body) => status === 429 && sinchError(body).code === 42901,
       });
       if (!r.ok) throwFor(r.status, r.body);
       const id = (r.body as { id?: unknown } | undefined)?.id;

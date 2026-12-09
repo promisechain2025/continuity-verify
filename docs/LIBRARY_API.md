@@ -185,7 +185,7 @@ const v = new Continuity({
 **Callbacks are unsigned.** AT's documentation describes no signature or HMAC on its callbacks. The adapter therefore requires `webhookAuth`:
 
 - `url_token`: put a long random secret (`generateWebhookToken()`) in the callback URL registered in the AT dashboard, as the last path segment (`https://api.example.com/hooks/at/<secret>`) or `?token=<secret>`. Pass the URL your route received as `url`: `v.webhook({ provider: "africastalking", url: req.url, body })`. Compared in constant time against every accepted token.
-  - **The token is a secret inside a URL**, so access logs, proxies and error trackers can record it. Log `redactWebhookUrl(url)` instead of the raw URL (it replaces the `?token=` value, or the last path segment, with `[redacted]`), and keep the token out of request logs at your proxy.
+  - **The token is a secret inside a URL**, so access logs, proxies and error trackers can record it. Log `redactWebhookUrl(url, { secrets: [token] })` instead of the raw URL. It replaces every `token` query value (any letter case), the last path segment and any user name or password with `[redacted]`, and also redacts the accepted tokens wherever else they appear. Keep the token out of request logs at your proxy as well.
   - **Rotation:** pass `token: [newToken, oldToken]`, change the URL in the AT dashboard, then drop the old token once callbacks arrive on the new one.
 - `ip_allowlist`: pass the socket's peer address as `remoteIp`. AT does not publish callback IP ranges, so get them from AT. Don't trust `X-Forwarded-For` unless your own proxy sets it.
 - `insecure_none`: accepts anything; only for a sandbox behind a tunnel you control.
@@ -205,7 +205,7 @@ A rejected callback throws `ContinuityError("PROVIDER_ERROR")` from `v.webhook`,
 
 The router passes an adapter's `ContinuityError` through with its own code (previously every provider failure became `PROVIDER_ERROR`). A failure never falls back to a weaker method.
 
-**No duplicate sends:** a timeout, reset or 5xx may mean AT accepted the message, so the adapter does not retry it and the user is not sent a second SMS. The start fails with `PROVIDER_ERROR`; the user can ask for a new code, which the router counts as a new start.
+**No duplicate sends:** a timeout, reset or 5xx may mean AT accepted the message, so the adapter does not retry it and the user is not sent a second SMS. The start fails with `PROVIDER_ERROR`; the user can ask for a new code, which the router counts as a new start. Trade-off: if AT did send that SMS, the code in it can't be used. A failed `start` returns no verification id and the router saves nothing, so the adapter drops the stored code rather than keep one that nothing can check. The app should say "if you got a code, ignore it and request a new one".
 
 **Pumping breaker and holds** are the router's and apply unchanged: the breaker counts each SMS-code start and, when tripped, moves the prefix to MO-SMS or missed call (AT then sends nothing); SMS-code and unconfirmed MO-SMS / missed-call proofs get the 24 h weak-proof hold and the notice.
 
@@ -247,7 +247,7 @@ Limits, stated plainly:
 - **Trial accounts** can send only to numbers verified in the Twilio console.
 - **No "reply NO" notice.** Verify only sends its own template, so the adapter has no `sendNotice` and the router sends no notice for a Twilio code. The 24 h hold still applies; the app needs its own way to tell the user.
 - **No SIM-swap lookup** (`lookupSimSwap`) in this adapter, so the SIM status is `unknown` and caps stay `reduced`.
-- **Retries on `start`** (default 1) happen only when the request never reached Twilio (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on a 429 without a per-number code. A timeout, reset or 5xx is not retried, because Twilio may have sent the SMS. Looking up or creating the Verify service sends no SMS, so it is also retried on timeouts and 5xx. `check` is not retried on network errors, because the code may already have been approved.
+- **Retries on `start`** (default 1) happen only when the request never reached Twilio (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on a 429 without a per-number code. A timeout, reset or 5xx is not retried, because Twilio may have sent the SMS. Looking up the Verify service sends no SMS, so it is also retried on timeouts and 5xx; creating one is never retried, so a lost response can't create two services. A 429 with `60202`, `60203` or `60212` (too many concurrent requests for one number) is final and not retried. `check` is not retried on network errors, because the code may already have been approved.
 - Twilio Verify's own limits apply (for example 5 sends per number per 10 minutes). The router's pumping breaker counts only the library's own `sms_code` starts.
 
 ### 8c. Vonage Verify v2 adapter (mock-tested only, not live-verified)

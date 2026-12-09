@@ -40,7 +40,7 @@ export interface VonageVerifyConfig {
   prefixes?: string[];
   /** Per-method cost in USD for least-cost routing. */
   cost?: Partial<Record<Method, number>>;
-  /** Retries after the first try for network errors, timeouts, HTTP 429 and 5xx on `start`. Default 1; use 0 to never risk a second SMS. */
+  /** Retries after the first try. Default 1. A send (`start`) is retried only if it never reached the vendor (connection refused, host not found, DNS failure, network unreachable) or on HTTP 429, never after a timeout, a reset or a 5xx. */
   maxRetries?: number;
   /** Per-request timeout. Default 10 000 ms. */
   timeoutMs?: number;

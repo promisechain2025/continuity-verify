@@ -558,8 +558,26 @@ describe("africastalking: URL token rotation and redaction", () => {
 
   it("redactWebhookUrl hides the path or query token", () => {
     expect(redactWebhookUrl(`https://api.example.com/hooks/at/${TOKEN}`)).toBe("https://api.example.com/hooks/at/[redacted]");
-    expect(redactWebhookUrl(`https://api.example.com/hooks/at?token=${TOKEN}&x=1`)).toBe("https://api.example.com/hooks/at?token=[redacted]&x=1");
+    expect(redactWebhookUrl(`https://api.example.com/hooks/at?token=${TOKEN}&x=1`)).toBe("https://api.example.com/hooks/[redacted]?token=[redacted]&x=1");
     expect(redactWebhookUrl(`/hooks/at/${TOKEN}/`)).toBe("/hooks/at/[redacted]/");
     expect(redactWebhookUrl(`/hooks/at/${TOKEN}`)).not.toContain(TOKEN);
+  });
+
+  it("redactWebhookUrl leaves no token behind in the reviewed edge cases", () => {
+    const S = "SECRETSECRETSECRET1234";
+    const leaks = [
+      `https://x/hooks/at?Token=${S}`,
+      `https://x/hooks/at?TOKEN=${S}&token=${S}`,
+      `https://x/hooks/at/${S}?token=`,
+      `https://x/hooks/at/${S}?token=other`,
+      `https://user:${S}@x/hooks/at/abc`,
+      `https://${S}@x/hooks/at/abc`,
+      `/hooks/at/${S}?Token=`,
+    ];
+    for (const u of leaks) expect(redactWebhookUrl(u), u).not.toContain(S);
+    // A token that is not the last segment: pass the accepted tokens as secrets.
+    expect(redactWebhookUrl(`https://x/hooks/${S}/delivery`)).toContain(S);
+    expect(redactWebhookUrl(`https://x/hooks/${S}/delivery`, { secrets: [S, ""] })).toBe("https://x/hooks/[redacted]/[redacted]");
+    expect(redactWebhookUrl(`https://x/a?b=${encodeURIComponent(S + "/+")}`, { secrets: [S + "/+"] })).not.toContain(S);
   });
 });

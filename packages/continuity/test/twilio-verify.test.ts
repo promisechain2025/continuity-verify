@@ -179,8 +179,9 @@ describe("twilioVerify: start", () => {
     expect(e3).toMatchObject({ code: "RATE_LIMITED", retryAfter: 600 });
     expect(m3.calls).toHaveLength(1); // a per-number limit is final: no retry, so no extra SMS
 
-    const m4 = mockFetch([twErr(429, 60212)]);
-    expect(await twilioVerify(cfg(m4.fn, { maxRetries: 0 })).start!(startReq).catch((x) => x)).toMatchObject({ code: "RATE_LIMITED" });
+    const m4 = mockFetch([twErr(429, 60212), verification()]);
+    expect(await twilioVerify(cfg(m4.fn)).start!(startReq).catch((x) => x)).toMatchObject({ code: "RATE_LIMITED" });
+    expect(m4.calls).toHaveLength(1); // concurrent requests for one number: final, not retried
   });
 
   it("a send is retried only when nothing was sent (refused connection, 429); maxRetries: 0 never retries", async () => {

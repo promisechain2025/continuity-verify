@@ -48,7 +48,7 @@ export interface TwilioVerifyConfig {
   prefixes?: string[];
   /** Per-method cost in USD for least-cost routing. */
   cost?: Partial<Record<Method, number>>;
-  /** Retries after the first try for network errors, timeouts, HTTP 429 and 5xx on `start`. Default 1; use 0 to never risk a second SMS. */
+  /** Retries after the first try. Default 1. A send (`start`) is retried only if it never reached the vendor (connection refused, host not found, DNS failure, network unreachable) or on HTTP 429, never after a timeout, a reset or a 5xx. */
   maxRetries?: number;
   /** Per-request timeout. Default 10 000 ms. */
   timeoutMs?: number;
@@ -178,8 +178,9 @@ function makeClient(
       const text = await res.text().catch(() => "");
       // A 429 that carries one of these codes is a final answer (a per-number limit that a
       // retry cannot lift), not a request-rate limit, so it is mapped instead of retried.
+      // 60212: too many concurrent requests for this number (a duplicate start, not a rate).
       const finalCode = res.status === 429 ? twilioErrorBody(text).code : undefined;
-      if (finalCode === 60202 || finalCode === 60203) return { status: res.status, data: undefined, err: twilioErrorBody(text) };
+      if (finalCode === 60202 || finalCode === 60203 || finalCode === 60212) return { status: res.status, data: undefined, err: twilioErrorBody(text) };
       if (res.status === 429 || res.status >= 500) {
         const ra = Number(res.headers.get("retry-after"));
         last =
