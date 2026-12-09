@@ -19,6 +19,20 @@ beforeEach(() => {
   sandboxOutbox.length = 0;
 });
 
+/**
+ * Completes a first claim and commits its binding. A first proof by code or by a reverse flow is
+ * held for 24 h (it can be phished or relayed), so the binding commits once the hold has ended and
+ * the app checks again.
+ */
+async function commitFirst(v: Continuity, clock: { advance(d: string): void }, id: string, proof: { deviceKeyHash?: string } = {}) {
+  const r = await v.check(id, proof);
+  expect(r.verified).toBe(true);
+  if (r.hold.active) {
+    clock.advance("24h");
+    expect((await v.check(id)).hold.active).toBe(false);
+  }
+}
+
 describe("magic numbers (sandbox)", () => {
   it("001 verifies instantly by silent auth", async () => {
     const { v } = make();
@@ -122,14 +136,19 @@ describe("holds", () => {
     const { v, clock, events } = make({ providers: [fakeWhatsApp(), fakeLookup({ answer: () => answer })] });
     const a = await v.start(KE, { context: { accountId: "a1" }, device: { keyHash: "devA" } });
     await v.sandbox.complete(a.id);
-    await v.check(a.id, { deviceKeyHash: "devA" });
+    await commitFirst(v, clock, a.id, { deviceKeyHash: "devA" });
+    events.length = 0;
 
     clock.advance("1h");
     answer = { lastSimChangeAt: new Date(clock.now() - 60_000) };
     const b = await v.start(KE, { context: { purpose: "new_device", accountId: "a1" }, device: { keyHash: "devB" } });
     await v.sandbox.complete(b.id);
     const held = await v.check(b.id, { deviceKeyHash: "devB" });
-    expect(held.hold).toMatchObject({ active: true, reasons: ["sim_changed", "new_binding"], clearedBy: ["existing_device", "wait"] });
+    expect(held.hold).toMatchObject({
+      active: true,
+      reasons: ["sim_changed", "new_binding", "weak_first_proof"],
+      clearedBy: ["existing_device", "wait"],
+    });
 
     // The flag alone, or with the new device's key, does nothing.
     expect((await v.check(b.id, { existingDeviceApproved: true })).hold.active).toBe(true);
@@ -157,18 +176,18 @@ describe("holds", () => {
     expect(r).toMatchObject({ verified: true, simEpochStatus: "unknown", hold: { active: true, reason: "weak_first_proof" } });
   });
 
-  it("MO-SMS confirmed by a lookup has no hold", async () => {
+  it("MO-SMS is held 24 h even when a lookup confirms the SIM: a clean lookup says nothing about who asked", async () => {
     const { v } = make({ providers: [fakeMoSms(), fakeLookup()] });
     const s = await v.start(KE);
     await v.sandbox.complete(s.id);
-    expect((await v.check(s.id)).hold.active).toBe(false);
+    expect((await v.check(s.id)).hold).toMatchObject({ active: true, reason: "weak_first_proof" });
   });
 
-  it("reverse WhatsApp holds a value-bearing signup the lookup can't confirm", async () => {
-    const { v } = make({ providers: [fakeWhatsApp()] });
+  it("a first reverse WhatsApp proof is held 24 h with a notice, value-bearing or not (a wa.me link can be phished)", async () => {
+    const { v } = make({ providers: [fakeWhatsApp(), fakeLookup()] });
     const plain = await v.start(KE);
     await v.sandbox.complete(plain.id);
-    expect((await v.check(plain.id)).hold.active).toBe(false);
+    expect((await v.check(plain.id)).hold.reason).toBe("weak_first_proof");
 
     const valued = await v.start("+254712345670", { context: { valueBearing: true } });
     await v.sandbox.complete(valued.id);
@@ -176,10 +195,15 @@ describe("holds", () => {
   });
 
   it("invariant 4: an unchecked SIM never allows credential or payee changes", async () => {
-    const { v } = make({ providers: [fakeWhatsApp()] });
-    const s = await v.start(KE);
+    const { v, clock } = make({ providers: [fakeWhatsApp()] });
+    const a = await v.start(KE, { context: { accountId: "a1" }, device: { keyHash: "devA" } });
+    await v.sandbox.complete(a.id);
+    await commitFirst(v, clock, a.id, { deviceKeyHash: "devA" });
+    // The bound device of the same account proves the number again: no hold, but no lookup either.
+    const s = await v.start(KE, { context: { accountId: "a1" }, device: { keyHash: "devA" }, exclude: ["reuse"] });
     await v.sandbox.complete(s.id);
-    const r = await v.check(s.id);
+    const r = await v.check(s.id, { deviceKeyHash: "devA" });
+    expect(r.hold.active).toBe(false);
     expect(r.simEpochStatus).toBe("unknown");
     expect(r.riskCaps).toMatchObject({ level: "reduced", allowNewPayee: false, allowCredentialChange: false, because: ["sim_unchecked"] });
   });
@@ -219,10 +243,10 @@ describe("no-downgrade", () => {
 
 describe("R1 new binding and reuse", () => {
   it("a new device on an existing account is a 72 h hold, not a silent approval", async () => {
-    const { v } = make({ providers: [fakeWhatsApp(), fakeLookup()] });
+    const { v, clock } = make({ providers: [fakeWhatsApp(), fakeLookup()] });
     const a = await v.start(KE, { context: { accountId: "a1" }, device: { keyHash: "devA" } });
     await v.sandbox.complete(a.id);
-    expect((await v.check(a.id, { deviceKeyHash: "devA" })).hold.active).toBe(false);
+    await commitFirst(v, clock, a.id, { deviceKeyHash: "devA" });
 
     const b = await v.start(KE, { context: { purpose: "new_device", accountId: "a1" }, device: { keyHash: "devB" } });
     await v.sandbox.complete(b.id);
@@ -247,7 +271,7 @@ describe("R1 new binding and reuse", () => {
     const v = new Continuity({ clock, store: new MemoryStore(clock), providers: [fakeWhatsApp(), fakeLookup({ answer: () => answer })] });
     const a = await v.start(KE, { device: { keyHash: "devA" } });
     await v.sandbox.complete(a.id);
-    await v.check(a.id, { deviceKeyHash: "devA" });
+    await commitFirst(v, clock, a.id, { deviceKeyHash: "devA" });
 
     clock.advance("2h");
     const r1 = await v.start(KE, { device: { keyHash: "devA" } });
@@ -390,16 +414,16 @@ describe("privacy", () => {
 });
 
 describe("round 35 fixes", () => {
-  async function bound(v: Continuity) {
+  async function bound(v: Continuity, clock: { advance(d: string): void }) {
     const a = await v.start(KE, { context: { accountId: "a1" }, device: { keyHash: "devA" } });
     await v.sandbox.complete(a.id);
-    expect((await v.check(a.id, { deviceKeyHash: "devA" })).hold.active).toBe(false);
+    await commitFirst(v, clock, a.id, { deviceKeyHash: "devA" });
   }
   const lookupOk = () => ({ providers: [fakeWhatsApp(), fakeLookup()] });
 
   it("issue 1a: default purpose, same account, another device is held, and the binding doesn't move", async () => {
-    const { v } = make(lookupOk());
-    await bound(v);
+    const { v, clock } = make(lookupOk());
+    await bound(v, clock);
     const b = await v.start(KE, { context: { accountId: "a1" }, device: { keyHash: "devB" } });
     await v.sandbox.complete(b.id);
     const r = await v.check(b.id, { deviceKeyHash: "devB" });
@@ -412,8 +436,8 @@ describe("round 35 fixes", () => {
   });
 
   it("issue 1b: new_device that omits the device key is held", async () => {
-    const { v } = make(lookupOk());
-    await bound(v);
+    const { v, clock } = make(lookupOk());
+    await bound(v, clock);
     const b = await v.start(KE, { context: { purpose: "new_device", accountId: "a1" } });
     await v.sandbox.complete(b.id);
     expect((await v.check(b.id)).hold).toMatchObject({ active: true, reason: "new_binding" });
@@ -423,12 +447,18 @@ describe("round 35 fixes", () => {
     const { v, clock } = make(lookupOk());
     const a = await v.start(KE, { context: { accountId: "a1" } });
     await v.sandbox.complete(a.id);
-    expect((await v.check(a.id)).hold.active).toBe(false);
+    await commitFirst(v, clock, a.id);
     for (const purpose of ["new_device", "step_up", "signup"] as const) {
       const b = await v.start(KE, { context: { purpose, accountId: "a1" } });
       await v.sandbox.complete(b.id);
       const r = await v.check(b.id);
-      expect(r.hold).toMatchObject({ active: true, reason: "device_unknown", reasons: ["device_unknown"], clearedBy: ["wait"] });
+      // With no device key on either side, a reverse proof can't show it is the same device.
+      expect(r.hold).toMatchObject({
+        active: true,
+        reason: "device_unknown",
+        reasons: ["device_unknown", "weak_first_proof"],
+        clearedBy: ["wait"],
+      });
       expect(r.hold.until!.getTime() - clock.now()).toBe(24 * 3_600_000);
       expect(r.riskCaps).toMatchObject({ level: "reduced", allowNewPayee: false, allowCredentialChange: false });
     }
@@ -446,7 +476,7 @@ describe("round 35 fixes", () => {
 
   it("r37 (b): a proven different key stays new_binding, 72 h, reversible_only", async () => {
     const { v, clock } = make(lookupOk());
-    await bound(v);
+    await bound(v, clock);
     const b = await v.start(KE, { context: { purpose: "new_device", accountId: "a1" }, device: { keyHash: "devB" } });
     await v.sandbox.complete(b.id);
     const r = await v.check(b.id, { deviceKeyHash: "devB" });
@@ -470,20 +500,20 @@ describe("round 35 fixes", () => {
     const { v, clock } = make({ providers: [fakeWhatsApp(), fakeLookup({ answer: () => answer })] });
     const a = await v.start(KE, { context: { accountId: "a1" } });
     await v.sandbox.complete(a.id);
-    await v.check(a.id);
+    await commitFirst(v, clock, a.id);
     clock.advance("1h");
     answer = { lastSimChangeAt: new Date(clock.now() - 60_000) };
     const b = await v.start(KE, { context: { purpose: "step_up", accountId: "a1" } });
     await v.sandbox.complete(b.id);
     const r = await v.check(b.id);
-    expect(r.hold.reasons).toEqual(["sim_changed", "device_unknown"]);
+    expect(r.hold.reasons).toEqual(["sim_changed", "device_unknown", "weak_first_proof"]);
     expect(r.hold.until!.getTime() - clock.now()).toBe(72 * 3_600_000);
     expect(r.riskCaps.level).toBe("reversible_only");
   });
 
   it("issue 1: the proven same device is not held", async () => {
-    const { v } = make(lookupOk());
-    await bound(v);
+    const { v, clock } = make(lookupOk());
+    await bound(v, clock);
     const b = await v.start(KE, { context: { purpose: "step_up", accountId: "a1" }, device: { keyHash: "devA" }, exclude: ["reuse"] });
     await v.sandbox.complete(b.id);
     expect((await v.check(b.id, { deviceKeyHash: "devA" })).hold.active).toBe(false);
@@ -496,7 +526,8 @@ describe("round 35 fixes", () => {
     await v.check(a.id, { deviceKeyHash: "devA" });
     const b = await v.start(KE, { appId: "app2", device: { keyHash: "devB" } });
     await v.sandbox.complete(b.id);
-    expect((await v.check(b.id, { deviceKeyHash: "devB" })).hold.active).toBe(false);
+    // app2 has no binding for the number: a first claim there (24 h), never new_binding from app1.
+    expect((await v.check(b.id, { deviceKeyHash: "devB" })).hold.reasons).toEqual(["weak_first_proof"]);
   });
 
   it("issue 4: a NO reply works for the whole 72 h hold", async () => {

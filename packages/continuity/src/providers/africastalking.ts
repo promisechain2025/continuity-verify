@@ -459,6 +459,8 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
   const provider: AfricasTalkingProvider = {
     name: "africastalking",
     sandbox: cfg.sandbox,
+    // The AT sandbox is a simulator that sends nothing: live mode must refuse it.
+    sandboxOnly: cfg.sandbox,
     methods,
     prefixes: cfg.prefixes ?? [...AFRICASTALKING_DEFAULT_PREFIXES],
     ...(cfg.cost ? { cost: cfg.cost } : {}),

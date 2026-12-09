@@ -31,8 +31,9 @@ Every item below is computed by the router and on by default. Your app applies t
 
 **Account takeover**
 - **SIM-change hold** (72 h, `reversible_only` caps) when a SIM-swap lookup reports the SIM changed after the number was bound. None of the built-in adapters has a lookup yet, so you supply one; without it `simEpochStatus` is `unknown` and caps stay `reduced`. A lookup error also means `unknown`, never `unchanged`.
-- **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early.
-- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, or after MO-SMS or a missed call that no lookup confirms, with a "reply NO" notice where the provider can send one. A NO reply vetoes the verification.
+- **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early. A claim from a new device never inherits the bound account, and `reuse` with an `accountId` needs a binding of that account.
+- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call), unless it is the bound device of the same account proving the number again. A code can be read out, a prefilled message or a call can be phished, and caller ID can be spoofed; a clean SIM lookup doesn't change that.
+- **"Reply NO" on every held claim:** each hold sends a notice where the provider can, and a NO (or "not me") from the number vetoes every claim still held on it, in every app. The device bound before a claim can also reject it (`existingDeviceRejected`).
 - **Device-unknown hold** (24 h) when a bound number is re-verified and the binding has no device key (the app never passed one). If the binding has a key and a verification leaves it out, that is a new binding (72 h).
 - **No downgrade:** an account never gets a weaker proof than its strongest one, and a typed code is never accepted in place of a reverse or silent proof.
 - **Damage caps** the app applies during a hold: no new payees, no credential changes, and a daily value limit.
@@ -40,8 +41,10 @@ Every item below is computed by the router and on by default. Your app applies t
 - **Roaming rule:** a network change abroad only lowers caps; inside the home country (a likely port) it is a hold.
 
 **Fraud and cost**
-- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows if one is configured (otherwise `start` throws `BREAKER_OPEN`). It limits how far SMS-pumping fraud can drain your budget. It counts sends that succeeded, so a send that failed ambiguously (timeout, reset, 5xx) is not counted.
+- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows if one is configured (otherwise `start` throws `BREAKER_OPEN`). Each SMS is reserved with the store's atomic `incr` **before** it is sent, so parallel starts can't overrun the budget; a failed send keeps its reservation. The budget is per prefix: there is no global daily cap yet, so keep your own spend limit with the provider.
 - **Rate limits:** 5 starts per number per hour, 5 checks per verification, 10-minute expiry.
+- **Concurrency:** every limit the router relies on (attempts, starts per number, the breaker, one finalize per verification, the first claim on a number) is claimed with the store's atomic `incr`. A stale write never overwrites a verification that has already finished.
+- **Fails closed on configuration:** `mode` must be `"sandbox"` or `"live"`, and a real provider without a mode is refused, so a typo can't run the sandbox in production.
 - **No duplicate SMS on retry:** a send is retried only when it provably never reached the provider (connection refused, host not found) or on HTTP 429. Never after a timeout, a reset or a 5xx, so a lost response can't bill you twice.
 - **No silent fallback:** a provider failure is reported, never answered by switching to a weaker method.
 

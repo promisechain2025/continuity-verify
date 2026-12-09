@@ -71,8 +71,9 @@ Every item below is computed by the router and on by default. Your app applies t
 
 **Account takeover**
 - **SIM-change hold** (72 h, `reversible_only` caps) when a SIM-swap lookup reports the SIM changed after the number was bound. None of the built-in adapters has a lookup yet, so you supply one; without it `simEpochStatus` is `unknown` and caps stay `reduced`. A lookup error also means `unknown`, never `unchanged`.
-- **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early.
-- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, or after MO-SMS or a missed call that no lookup confirms, with a "reply NO" notice where the provider can send one. A NO reply vetoes the verification.
+- **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early. A claim from a new device never inherits the bound account, and `reuse` with an `accountId` needs a binding of that account.
+- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call), unless it is the bound device of the same account proving the number again. A code can be read out, a prefilled message or a call can be phished, and caller ID can be spoofed; a clean SIM lookup doesn't change that.
+- **"Reply NO" on every held claim:** each hold sends a notice where the provider can, and a NO (or "not me") from the number vetoes every claim still held on it, in every app. The device bound before a claim can also reject it (`existingDeviceRejected`).
 - **Device-unknown hold** (24 h) when a bound number is re-verified and the binding has no device key (the app never passed one). If the binding has a key and a verification leaves it out, that is a new binding (72 h).
 - **No downgrade:** an account never gets a weaker proof than its strongest one, and a typed code is never accepted in place of a reverse or silent proof.
 - **Damage caps** the app applies during a hold: no new payees, no credential changes, and a daily value limit.
@@ -80,8 +81,10 @@ Every item below is computed by the router and on by default. Your app applies t
 - **Roaming rule:** a network change abroad only lowers caps; inside the home country (a likely port) it is a hold.
 
 **Fraud and cost**
-- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows if one is configured (otherwise `start` throws `BREAKER_OPEN`). It limits how far SMS-pumping fraud can drain your budget. It counts sends that succeeded, so a send that failed ambiguously (timeout, reset, 5xx) is not counted.
+- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows if one is configured (otherwise `start` throws `BREAKER_OPEN`). Each SMS is reserved with the store's atomic `incr` **before** it is sent, so parallel starts can't overrun the budget; a failed send keeps its reservation. The budget is per prefix: there is no global daily cap yet, so keep your own spend limit with the provider.
 - **Rate limits:** 5 starts per number per hour, 5 checks per verification, 10-minute expiry.
+- **Concurrency:** every limit the router relies on (attempts, starts per number, the breaker, one finalize per verification, the first claim on a number) is claimed with the store's atomic `incr`. A stale write never overwrites a verification that has already finished.
+- **Fails closed on configuration:** `mode` must be `"sandbox"` or `"live"`, and a real provider without a mode is refused, so a typo can't run the sandbox in production.
 - **No duplicate SMS on retry:** a send is retried only when it provably never reached the provider (connection refused, host not found) or on HTTP 429. Never after a timeout, a reset or a 5xx, so a lost response can't bill you twice.
 - **No silent fallback:** a provider failure is reported, never answered by switching to a weaker method.
 
@@ -142,7 +145,7 @@ const s = await v.start("+15551234567", {
 |---|---|
 | `new Continuity({ providers?, policy?, store?, mode?, clock?, hmacKey? })` | Sandbox by default. Live mode needs `mode: "live"`, an `hmacKey` of 32+ bytes, a shared `store` that declares `persistent: true` (`MemoryStore` is refused) and real `Provider` implementations |
 | `v.start(phone, { appId?, context?, device?, exclude? })` | `context`: `{ purpose: "signup" \| "new_device" \| "step_up", accountId?, strongestFactor?, valueBearing? }`. `purpose: "recovery"` throws `RECOVERY_NOT_SUPPORTED` and sends nothing |
-| `v.check(id, { code?, token?, deviceKeyHash?, existingDeviceApproved? })` | Confirms the proof. Called again later, it reports whether a hold has ended: after the wait, or at once with `existingDeviceApproved` **plus the `deviceKeyHash` of the device bound before** (any other key is ignored) |
+| `v.check(id, { code?, token?, deviceKeyHash?, existingDeviceApproved?, existingDeviceRejected? })` | Confirms the proof. Called again later, it reports whether a hold has ended: after the wait, or at once with `existingDeviceApproved` **plus the `deviceKeyHash` of the device bound before** (any other key is ignored). `existingDeviceRejected` with that key vetoes the claim. `pending: true` means "check again" |
 | `v.on(event, handler)` | `hold.started`, `hold.cleared`, `veto.received`, `breaker.tripped`. Numbers are HMACs, never plain |
 | `v.webhook({ provider, headers, body })` | Inbound WhatsApp, MO-SMS, missed call or a "NO" reply |
 
@@ -157,14 +160,14 @@ const s = await v.start("+15551234567", {
 | Rule | Default |
 |---|---|
 | Ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code |
-| Weak-proof hold | 24 h after an SMS or WhatsApp code, or after MO-SMS / missed call that no lookup confirms; one "reply NO" notice |
+| Weak-proof hold | 24 h after an SMS or WhatsApp code or a reverse proof, unless the bound device of the same account proves the number again; every held claim gets one "reply NO" notice |
 | Epoch hold | 72 h, `reversible_only`: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or omits) the bound one (R1); only the bound device clears it early |
 
 "Bound" includes a first verification that is itself still held: it is kept as a provisional binding until its hold clears or it is vetoed. So if a signup verified by code is in its 24 h weak-proof hold, a new device or another account on that number still gets `new_binding`, 72 h, `reversible_only`.
 | Device-unknown hold | 24 h, `reduced`: a bound number re-verified when the binding has no device key (the app never passed one) |
 | Damage caps | `reversible_only` during an epoch hold; `reduced` during a weak hold, or when the SIM can't be checked; `normal` otherwise |
 | No-downgrade | An account never gets a weaker proof than its strongest one (`DOWNGRADE_REFUSED`); a code is never accepted in place of a reverse or silent proof |
-| Pumping breaker | 200 SMS per prefix (`+` and 6 digits) per day, then that prefix moves to reverse flows; never refuses while a reverse flow exists |
+| Pumping breaker | 200 SMS per prefix (`+` and 6 digits) per day, reserved before each send; then that prefix moves to reverse flows; never refuses while a reverse flow exists |
 | Roaming rule | A network change is a hold only within the home MCC, or when the lookup agrees; otherwise it only lowers caps |
 | Lookups | Cached 1 h for low-value signups only; a lookup error means `unknown`, never `unchanged` |
 | Limits | 10-minute expiry (a reverse proof that arrived in time has 5 more minutes to be checked), 5 checks, 5 starts per number per hour; the sealed number is purged at expiry, failure or the final check |

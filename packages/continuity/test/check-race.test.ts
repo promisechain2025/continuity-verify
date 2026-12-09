@@ -22,7 +22,7 @@ function slowProvider(right = "123456") {
 describe("check: attempt limit under concurrency", () => {
   it("50 parallel wrong codes reach the provider at most maxAttempts (5) times", async () => {
     const { p, seen } = slowProvider();
-    const v = new Continuity({ clock: createTestClock(), providers: [p] });
+    const v = new Continuity({ mode: "sandbox", clock: createTestClock(), providers: [p] });
     const s = await v.start("+15551234567", { appId: "x" });
     const out = await Promise.allSettled(Array.from({ length: 50 }, (_, i) => v.check(s.id, { code: String(200000 + i) })));
     expect(seen.length).toBe(5);
@@ -35,7 +35,7 @@ describe("check: attempt limit under concurrency", () => {
 
   it("sequential behaviour is unchanged: 4 wrong codes, then the right one verifies", async () => {
     const { p } = slowProvider();
-    const v = new Continuity({ clock: createTestClock(), providers: [p] });
+    const v = new Continuity({ mode: "sandbox", clock: createTestClock(), providers: [p] });
     const s = await v.start("+15551234567", { appId: "x" });
     for (let i = 0; i < 4; i++) expect((await v.check(s.id, { code: "000001" })).attemptsLeft).toBe(4 - i);
     const r = await v.check(s.id, { code: "123456" });

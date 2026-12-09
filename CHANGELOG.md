@@ -4,7 +4,23 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
-Nothing yet.
+### Security
+From an adversarial review on 2026-12-09 (three independent reviewer agents). Each fix has a regression test in `test/adversarial.test.ts` that fails on 0.3.2. Affects 0.3.2 and earlier.
+- **A new device could take over a bound number with no notice and no veto.** The "reply NO" notice and veto were set up only for weak first proofs, so a `new_binding` or `sim_changed` hold had neither, and the existing device could approve a claim but not reject it. Once the hold ended, the claim also inherited the bound account. Now every held claim gets a notice and a veto, `check(id, { existingDeviceRejected: true, deviceKeyHash })` from the device bound before vetoes the claim, a claim from a new device never inherits the bound account, and `reuse` with an `accountId` requires a binding of that account.
+- **A phished or spoofed reverse proof was not held.** Reverse WhatsApp (when not value-bearing), and MO-SMS or a missed call that a lookup called "unchanged", gave a verification with no hold. A prefilled message or a call can be phished and caller ID can be spoofed, and a SIM lookup can't tell. Reverse proofs are now held 24 h like codes, unless the bound device of the same account proves the number again. **Behaviour change:** a first reverse proof now has `weak_first_proof` and `reduced` caps for 24 h, and its binding commits when the hold ends.
+- **Missed calls could prove another verification.** A call carries only the caller's number, and the last missed-call start for a number won it. Now one missed-call verification can be in flight per number; a later start uses another method, or gets `RATE_LIMITED`.
+- **The pumping breaker could be overrun by parallel starts.** It read the counter, sent, and counted afterwards: with a budget of 10, 200 parallel starts sent 200 SMS. Each SMS is now reserved with `incr` before it is sent. A failed send keeps its reservation.
+- **A slow wrong-code check could turn a finished verification back into a pending one**, losing its veto. Writes from `check` no longer overwrite a record that a parallel call has finalized or closed. This narrows the window to one read and one write; it is not a compare-and-set.
+- **Clearing one hold removed the veto of every other claim on the number.** Each held claim now has its own veto slot, and a NO vetoes every claim still held on the number. "No.", "no, it wasn't me" and "not me" also count.
+- **Parallel first claims on an unbound number were both treated as first.** The first claim is now taken with `incr`; a racing claim is held as `new_binding`.
+- **Parallel checks of a proved verification each ran a lookup and sent a notice.** Only one call finalizes; the others report the stored record, with `pending: true` while it finishes.
+- **An unknown or missing `mode` ran the sandbox.** `mode` must be `"sandbox"` or `"live"`, and a real provider without a mode is refused (`INVALID_CONFIG`).
+- **The Africa's Talking sandbox endpoint was accepted in live mode.** `africastalking({ sandbox: true })` is now `sandboxOnly`.
+- **A provider's own attempt limit (`TOO_MANY_ATTEMPTS`) did not close the verification**, so later checks kept calling the provider. It now closes it.
+- **Committing a held binding restarted the reuse window.** The commit now keeps the time of the verification itself.
+
+### Not fixed here (tracked)
+- E.164 canonicalisation (trunk-zero variants are separate numbers), a global daily SMS cap, Twilio `verifySid` across instances, provider error mapping and packaging items, and the store adapter findings on #9.
 
 ## [0.3.2] - 2026-12-09 (pre-release)
 

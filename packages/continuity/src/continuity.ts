@@ -133,7 +133,20 @@ export class Continuity {
    * a store that declares `persistent: true`, and real (non-sandbox) providers.
    */
   constructor(opts: ContinuityOptions = {}) {
-    this.mode = opts.mode ?? "sandbox";
+    const mode: unknown = opts.mode;
+    if (mode !== undefined && mode !== "sandbox" && mode !== "live") {
+      // Fail closed: a typo or an env value such as "production" must never run the sandbox.
+      throw new ContinuityError("INVALID_CONFIG", `mode must be "sandbox" or "live", got ${JSON.stringify(mode)}`);
+    }
+    if (mode === undefined && (opts.providers ?? []).some((p) => isProvider(p) && !p.sandboxOnly)) {
+      // A real adapter with no mode is almost always a forgotten mode: "live", which would
+      // otherwise run with an in-memory store and a random per-process key.
+      throw new ContinuityError(
+        "INVALID_CONFIG",
+        'a real provider was passed without a mode: set mode: "live" for production, or mode: "sandbox" to test it',
+      );
+    }
+    this.mode = mode ?? "sandbox";
     this.policy = resolvePolicy(opts.policy);
     this.clock = opts.clock ?? systemClock;
 
@@ -221,12 +234,13 @@ export class Continuity {
     const exclude = new Set(opts.exclude ?? []);
     const prefix = prefixOf(phone, this.policy.prefixDigits);
 
+    const accountId = opts.context?.accountId;
     const candidates = (ignoreExclude: boolean) =>
-      this.candidates(phone, device, binding, floor, now, magic, ignoreExclude ? new Set() : exclude);
+      this.candidates(phone, device, binding, floor, now, magic, ignoreExclude ? new Set() : exclude, accountId);
 
     let list = candidates(false);
     if (list.length === 0) {
-      const anyIgnoringFloor = this.candidates(phone, device, binding, 0, now, magic, exclude);
+      const anyIgnoringFloor = this.candidates(phone, device, binding, 0, now, magic, exclude, accountId);
       if (anyIgnoringFloor.length > 0) {
         throw new ContinuityError(
           "DOWNGRADE_REFUSED",
@@ -239,23 +253,54 @@ export class Continuity {
       );
     }
 
-    // Pumping breaker (F3): checked on the method actually chosen, after every
-    // filter (policy, device, exclude, floor). An SMS code is never sent on a
-    // tripped prefix; switch to a reverse flow.
-    const chosen = list[0]!.method;
-    if (chosen === "sms_code" && (await this.breakerOpen(prefix, magic))) {
-      await this.emitBreaker(prefix, now);
-      list = list.filter((c) => c.method !== "sms_code");
-      if (list.length === 0) {
-        // Never refuse while a reverse flow exists, even one the user asked to skip.
-        list = candidates(true).filter((c) => REVERSE_METHODS.includes(c.method));
+    // Settle the method with two claims, each taken with the store's atomic incr before anything
+    // is sent, so parallel starts can't all see room:
+    //  - Pumping breaker (F3), on the method actually chosen after every filter (policy, device,
+    //    exclude, floor): one SMS is reserved from the prefix's daily budget. An SMS code is never
+    //    sent on a tripped prefix; switch to a reverse flow. A reservation is kept if the send fails.
+    //  - Missed call: a call carries nothing but the caller's number, so two missed-call
+    //    verifications in flight for one number can't be told apart. The first claims the
+    //    number; a later one uses another method, or is refused.
+    let smsReserved = false;
+    let missedCallBlocked = false;
+    let missedCallClaimed = false;
+    for (;;) {
+      const method = list[0]!.method;
+      if (method === "sms_code" && !smsReserved) {
+        smsReserved = true;
+        if (await this.breakerReserve(prefix, magic, now)) {
+          await this.emitBreaker(prefix, now);
+          list = list.filter((c) => c.method !== "sms_code");
+          if (list.length === 0) {
+            // Never refuse while a reverse flow exists, even one the user asked to skip.
+            list = candidates(true).filter(
+              (c) => REVERSE_METHODS.includes(c.method) && !(missedCallBlocked && c.method === "missed_call"),
+            );
+          }
+          if (list.length === 0) {
+            throw new ContinuityError(
+              "BREAKER_OPEN",
+              "SMS budget for this prefix is spent today and no reverse flow is configured",
+            );
+          }
+          continue;
+        }
       }
-      if (list.length === 0) {
-        throw new ContinuityError(
-          "BREAKER_OPEN",
-          "SMS budget for this prefix is spent today and no reverse flow is configured",
-        );
+      if (method === "missed_call" && !missedCallClaimed && !missedCallBlocked) {
+        const claims = await this.store.incr(`mcc:${phoneHash}`, this.policy.expiryMinutes * 60_000 + PROOF_GRACE_MS);
+        missedCallClaimed = claims === 1;
+        if (claims > 1) {
+          missedCallBlocked = true;
+          list = list.filter((c) => c.method !== "missed_call");
+          if (list.length === 0) {
+            throw new ContinuityError("RATE_LIMITED", "a missed-call verification is already in flight for this number", {
+              retryAfter: this.policy.expiryMinutes * 60,
+            });
+          }
+          continue;
+        }
       }
+      break;
     }
 
     const choice = list[0]!;
@@ -299,6 +344,8 @@ export class Continuity {
           ...(rec.nonce !== undefined ? { nonce: rec.nonce } : {}),
         })) ?? {};
       } catch (e) {
+        // Nothing is in flight: release the number for another missed call.
+        if (choice.method === "missed_call") await this.store.del(`mcc:${phoneHash}`);
         // No fallback to a weaker method: the app decides what to do.
         // A ContinuityError from a real adapter (INVALID_PHONE, RATE_LIMITED, ...) keeps its code.
         if (e instanceof ContinuityError) throw e;
@@ -307,9 +354,6 @@ export class Continuity {
         });
       }
       if (res.ref !== undefined) rec.ref = res.ref;
-      if (choice.method === "sms_code") {
-        await this.store.incr(`brk:${prefix}:${dayOf(now)}`, 2 * DAY);
-      }
       if (res.proved) rec.status = "proved";
       next = this.nextFor(choice.method, rec, res.target);
       if (choice.method === "missed_call") {
@@ -342,8 +386,7 @@ export class Continuity {
 
     if (rec.status === "vetoed") return this.result(rec);
     if (rec.status === "final") {
-      await this.refreshHold(rec, proof, now);
-      return this.result(rec);
+      return this.result(await this.refreshHold(rec, proof, now));
     }
     if (rec.status === "failed") {
       throw new ContinuityError("TOO_MANY_ATTEMPTS", "this verification is closed; start a new one");
@@ -410,16 +453,21 @@ export class Continuity {
             })
           )?.ok ?? false;
         } catch (e) {
-          await this.save(rec);
+          // The provider's own attempt limit closes the verification too, so later checks
+          // don't keep calling it.
+          if (e instanceof ContinuityError && e.code === "TOO_MANY_ATTEMPTS") await this.close(rec, "failed");
+          else await this.saveInFlight(rec);
           if (e instanceof ContinuityError) throw e;
           throw new ContinuityError("PROVIDER_ERROR", `provider "${rec.provider}" failed to check`, {
             ...(rec.provider !== undefined ? { provider: rec.provider } : {}),
           });
         }
         if (!ok) {
-          if (rec.attempts >= this.policy.maxAttempts) await this.close(rec, "failed");
-          else await this.save(rec);
-          return this.result(rec);
+          // `rec` was read before the provider call; a parallel check may have finalized or
+          // closed it since. Never write this stale copy over a record that has moved on.
+          const moved =
+            rec.attempts >= this.policy.maxAttempts ? await this.close(rec, "failed") : await this.saveInFlight(rec);
+          return this.result(moved ?? rec);
         }
         rec.status = "proved";
       } else {
@@ -428,8 +476,7 @@ export class Continuity {
       }
     }
 
-    await this.finalize(rec, now);
-    return this.result(rec);
+    return this.result(await this.finalize(rec, now));
   }
 
   // ---------------------------------------------------------------- events
@@ -481,7 +528,7 @@ export class Continuity {
     const fromHash = hmacPhone(this.hmacKey, ev.from);
     const now = this.clock.now();
 
-    if (ev.type === "message" && ev.channel === "sms" && /^\s*no\s*$/i.test(ev.text)) {
+    if (ev.type === "message" && ev.channel === "sms" && VETO_TEXT.test(ev.text)) {
       return this.veto(fromHash);
     }
 
@@ -507,24 +554,52 @@ export class Continuity {
 
     rec.status = "proved";
     await this.save(rec);
+    if (ev.type === "missed_call") {
+      await this.store.del(`mc:${fromHash}`);
+      await this.store.del(`mcc:${fromHash}`);
+    }
     return { handled: true, id: rec.id, event: "proof" };
   }
 
+  /**
+   * A "NO" from the number vetoes **every** claim on it that is still held, in every app.
+   * Each held claim registered itself in a per-day slot when its notice went out (see
+   * `sendNotice`), so one claim ending never removes another claim's veto.
+   */
   private async veto(fromHash: string): Promise<WebhookResult> {
-    const id = await this.store.get<string>(`veto:${fromHash}`);
-    const rec = id ? await this.store.get<Verification>(`ver:${id}`) : undefined;
-    if (!rec || rec.status !== "final" || !rec.holdActive) return { handled: false, reason: "no_match" };
+    const now = this.clock.now();
+    const days = Math.ceil(Math.max(this.policy.holdHours, this.policy.epochHoldHours) / 24) + 1;
+    let first: string | undefined;
+    for (let d = 0; d <= days; d++) {
+      const day = dayOf(now - d * DAY);
+      const n = (await this.store.get<number>(`vetoN:${fromHash}:${day}`)) ?? 0;
+      for (let i = 1; i <= n; i++) {
+        const id = await this.store.get<string>(`veto:${fromHash}:${day}:${i}`);
+        const rec = id ? await this.store.get<Verification>(`ver:${id}`) : undefined;
+        if (!rec || rec.phoneHash !== fromHash) continue;
+        if (await this.vetoRecord(rec, now)) first ??= rec.id;
+      }
+    }
+    return first ? { handled: true, id: first, event: "veto" } : { handled: false, reason: "no_match" };
+  }
+
+  /** Vetoes one held claim: it never commits, and its provisional binding is dropped. */
+  private async vetoRecord(rec: Verification, now: number): Promise<boolean> {
+    if (rec.status !== "final" || !rec.holdActive) return false;
+    if (rec.holdUntil !== undefined && now >= rec.holdUntil) return false;
     rec.status = "vetoed";
     rec.holdActive = false;
     delete rec.pendingBinding;
     delete rec.phoneSealed;
     await this.save(rec);
-    await this.store.del(`veto:${fromHash}`);
-    const prov = await this.store.get<ProvisionalBinding>(provKey(rec.appId, fromHash));
-    if (prov?.ownerId === rec.id) await this.store.del(provKey(rec.appId, fromHash));
+    const prov = await this.store.get<ProvisionalBinding>(provKey(rec.appId, rec.phoneHash));
+    if (prov?.ownerId === rec.id) {
+      await this.store.del(provKey(rec.appId, rec.phoneHash));
+      await this.store.del(claimKey(rec.appId, rec.phoneHash));
+    }
     this.emit("veto.received", { id: rec.id, phone: rec.phoneHash });
     this.emit("hold.cleared", { id: rec.id, phone: rec.phoneHash, by: "veto" });
-    return { handled: true, id: rec.id, event: "veto" };
+    return true;
   }
 
   // ---------------------------------------------------------------- sandbox helpers
@@ -549,11 +624,33 @@ export class Continuity {
 
   // ---------------------------------------------------------------- internals
 
-  private async finalize(rec: Verification, now: number) {
+  private async finalize(rec: Verification, now: number): Promise<Verification> {
+    // Only one caller finalizes a verification: parallel checks of a proved record would
+    // otherwise each run a paid lookup and send a notice. Later callers report the stored
+    // record, which may still be finishing ("pending: true", check again).
+    if ((await this.store.incr(`fin:${rec.id}`, this.ttl())) > 1) {
+      const cur = (await this.store.get<Verification>(`ver:${rec.id}`)) ?? rec;
+      return cur.status === "pending" ? { ...cur, status: "proved" } : cur;
+    }
     const phone = rec.phoneSealed ? this.unseal(rec.phoneSealed) : undefined;
     const committed = await this.store.get<Binding>(bindKey(rec.appId, rec.phoneHash));
     const provisional = committed ? undefined : await this.store.get<ProvisionalBinding>(provKey(rec.appId, rec.phoneHash));
-    const binding = committed ?? provisional?.binding;
+    let binding = committed ?? provisional?.binding;
+    // Claims on an unbound number race to be first. The first one keeps the provisional
+    // binding; a claim that loses the race is checked against it, or held as new_binding when
+    // the winner hasn't written it yet. Without this, two parallel first claims both looked
+    // like the only one.
+    let firstClaim = false;
+    let racedFirstClaim = false;
+    if (!binding) {
+      firstClaim = (await this.store.incr(claimKey(rec.appId, rec.phoneHash), this.ttl())) === 1;
+      if (!firstClaim) {
+        binding =
+          (await this.store.get<Binding>(bindKey(rec.appId, rec.phoneHash))) ??
+          (await this.store.get<ProvisionalBinding>(provKey(rec.appId, rec.phoneHash)))?.binding;
+        racedFirstClaim = !binding;
+      }
+    }
     const lookup = phone ? await this.lookup(rec, phone, now) : null;
 
     let status: SimEpochStatus = "unknown";
@@ -596,11 +693,19 @@ export class Continuity {
       } else {
         reasons.push("device_unknown");
       }
+    } else if (racedFirstClaim) {
+      reasons.push("new_binding");
     }
-    const confirmed = status === "unchanged";
+    // A code can be read out, and a reverse proof can be phished just as easily: the user is
+    // talked into sending a prefilled message or ringing a number, and caller ID can be spoofed.
+    // A clean SIM lookup says nothing about who asked for the proof. So both are held, unless
+    // this is the bound device of the same account proving the number again.
+    const sameDeviceAndAccount =
+      binding?.deviceKeyHash !== undefined &&
+      rec.deviceKeyHash === binding.deviceKeyHash &&
+      binding.accountId === rec.accountId;
     if (CODE_METHODS.includes(rec.method)) reasons.push("weak_first_proof");
-    else if ((rec.method === "mo_sms" || rec.method === "missed_call") && !confirmed) reasons.push("weak_first_proof");
-    else if (rec.method === "whatsapp_reverse" && rec.valueBearing && !confirmed) reasons.push("weak_first_proof");
+    else if (REVERSE_METHODS.includes(rec.method) && !sameDeviceAndAccount) reasons.push("weak_first_proof");
 
     const epoch = reasons.some((r) => EPOCH_REASONS.includes(r));
     rec.status = "final";
@@ -617,7 +722,13 @@ export class Continuity {
       lastVerifiedAt: now,
       lastStrength: rec.strength,
       strongest: Math.max(binding?.strongest ?? 0, rec.strength),
-      ...(rec.accountId !== undefined ? { accountId: rec.accountId } : binding?.accountId !== undefined ? { accountId: binding.accountId } : {}),
+      // A claim from a new device never inherits the bound account: otherwise a signup with no
+      // account would, once its hold ended, carry the previous owner's account with it.
+      ...(rec.accountId !== undefined
+        ? { accountId: rec.accountId }
+        : binding?.accountId !== undefined && !reasons.includes("new_binding")
+          ? { accountId: binding.accountId }
+          : {}),
       // A verification that brings no device key must not erase the bound key:
       // otherwise an attacker could strip it and turn a 72 h hold into a 24 h one.
       ...(rec.deviceKeyHash !== undefined
@@ -635,7 +746,7 @@ export class Continuity {
     // provisional binding, so later verifications are still checked against it.
     if (rec.holdActive) {
       rec.pendingBinding = newBinding;
-      if (!committed && !provisional) {
+      if (firstClaim) {
         await this.store.set(provKey(rec.appId, rec.phoneHash), { binding: newBinding, ownerId: rec.id });
       }
     } else {
@@ -654,20 +765,27 @@ export class Continuity {
         reasons: rec.reasons,
         until: new Date(rec.holdUntil!),
       });
-      if (rec.reasons.includes("weak_first_proof") && this.policy.notice && phone) {
-        await this.sendNotice(rec, phone);
+      // Every held claim gets a notice and a veto, not only weak first proofs: a new device on a
+      // bound number is the takeover case the owner most needs to hear about.
+      if (this.policy.notice && phone) {
+        await this.sendNotice(rec, phone, now);
       }
     }
+    return rec;
   }
 
-  private async sendNotice(rec: Verification, phone: string) {
+  private async sendNotice(rec: Verification, phone: string, now: number) {
     const p = this.providers.find((x) => x.sendNotice && covers(x, phone));
-    await this.store.set(`veto:${rec.phoneHash}`, rec.id, Math.max(1, (rec.holdUntil ?? 0) - this.clock.now()));
+    // Register this claim for a veto in its own slot, so other claims on the number keep theirs.
+    const day = dayOf(now);
+    const slot = await this.store.incr(`vetoN:${rec.phoneHash}:${day}`, this.ttl());
+    await this.store.set(`veto:${rec.phoneHash}:${day}:${slot}`, rec.id, Math.max(1, (rec.holdUntil ?? 0) - now));
+    const what = rec.purpose === "signup" ? "sign up" : "verify a new device";
     if (p) {
       try {
         await p.sendNotice!(
           phone,
-          `Your number was just used to sign up${rec.appId !== "default" ? ` for ${rec.appId}` : ""}. Not you? Reply NO.`,
+          `Your number was just used to ${what}${rec.appId !== "default" ? ` for ${rec.appId}` : ""}. Not you? Reply NO.`,
         );
       } catch {
         // The notice is optional where the provider can't send it (DESIGN.md §3 row 4).
@@ -679,21 +797,34 @@ export class Continuity {
     }
   }
 
-  private async refreshHold(rec: Verification, proof: CheckProof, now: number) {
-    if (!rec.holdActive) return;
+  private async refreshHold(rec: Verification, proof: CheckProof, now: number): Promise<Verification> {
+    if (!rec.holdActive) return rec;
+    // The device bound before this claim can reject it, just as the number can reply NO.
+    if (proof.existingDeviceRejected === true && this.isExistingDevice(rec, proof)) {
+      await this.vetoRecord(rec, now);
+      return rec;
+    }
     let by: ClearedBy | null = null;
     if (this.deviceCanClear(rec, proof)) by = "existing_device";
     else if (rec.holdUntil !== undefined && now >= rec.holdUntil) by = "wait";
-    if (!by) return;
+    if (!by) return rec;
+    // A veto may have landed since `rec` was read: never commit over it.
+    const cur = await this.store.get<Verification>(`ver:${rec.id}`);
+    if (cur && (cur.status !== "final" || !cur.holdActive)) return cur;
     rec.holdActive = false;
     if (rec.pendingBinding) {
-      await this.store.set(bindKey(rec.appId, rec.phoneHash), { ...rec.pendingBinding, lastVerifiedAt: now });
+      // Keep the time of the verification itself: committing later must not restart the
+      // reuse window without a new proof.
+      await this.store.set(bindKey(rec.appId, rec.phoneHash), rec.pendingBinding);
       delete rec.pendingBinding;
-      await this.store.del(provKey(rec.appId, rec.phoneHash));
+      const prov = await this.store.get<ProvisionalBinding>(provKey(rec.appId, rec.phoneHash));
+      if (!prov || prov.ownerId === rec.id) await this.store.del(provKey(rec.appId, rec.phoneHash));
     }
-    await this.store.del(`veto:${rec.phoneHash}`);
+    // Veto slots are not deleted here: other held claims on the number keep their veto, and a
+    // cleared claim can no longer be vetoed (vetoRecord checks holdActive and holdUntil).
     await this.save(rec);
     this.emit("hold.cleared", { id: rec.id, phone: rec.phoneHash, by });
+    return rec;
   }
 
   private async lookup(rec: Verification, phone: string, now: number): Promise<SimLookup | null> {
@@ -749,6 +880,7 @@ export class Continuity {
     now: number,
     magic: Magic | undefined,
     exclude: Set<Method>,
+    accountId?: string,
   ): Array<{ method: Method; strength: number; provider?: Provider }> {
     const out: Array<{ method: Method; strength: number; provider?: Provider }> = [];
     const allow = new Set(this.policy.allowMethods);
@@ -761,6 +893,9 @@ export class Continuity {
         if (
           binding?.deviceKeyHash !== undefined &&
           device.keyHash === binding.deviceKeyHash &&
+          // Reuse vouches for a device on this number, not for an account: when the app names an
+          // account, the binding must already belong to it.
+          (accountId === undefined || binding.accountId === accountId) &&
           now - binding.lastVerifiedAt <= this.policy.reuseMaxAgeDays * DAY &&
           binding.lastStrength >= floor
         ) {
@@ -818,10 +953,11 @@ export class Continuity {
     return best;
   }
 
-  private async breakerOpen(prefix: string, magic: Magic | undefined): Promise<boolean> {
+  /** Claims one SMS from the prefix's daily budget. Returns true when the budget is spent (breaker open). */
+  private async breakerReserve(prefix: string, magic: Magic | undefined, now: number): Promise<boolean> {
     if (this.mode === "sandbox" && magic === "BREAKER") return true;
-    const n = (await this.store.get<number>(`brk:${prefix}:${dayOf(this.clock.now())}`)) ?? 0;
-    return n >= this.policy.smsBudgetPerPrefixPerDay;
+    const n = await this.store.incr(`brk:${prefix}:${dayOf(now)}`, 2 * DAY);
+    return n > this.policy.smsBudgetPerPrefixPerDay;
   }
 
   private async emitBreaker(prefix: string, now: number) {
@@ -873,8 +1009,9 @@ export class Continuity {
       riskCaps: this.caps(rec, verified, reasons),
       attemptsLeft: Math.max(0, this.policy.maxAttempts - rec.attempts),
     };
-    if (rec.status === "pending" || (rec.status === "proved" && !verified)) {
-      if (!CODE_METHODS.includes(rec.method)) out.pending = true;
+    // "pending": check again. A proved record is still being finalized (by a parallel check).
+    if (rec.status === "proved" || (rec.status === "pending" && !CODE_METHODS.includes(rec.method))) {
+      out.pending = true;
     }
     if (rec.status === "vetoed") out.vetoed = true;
     return out;
@@ -917,11 +1054,11 @@ export class Continuity {
 
   /** Only a proof from the device bound before this verification can clear its hold (invariant 3). */
   private deviceCanClear(rec: Verification, proof: CheckProof): boolean {
-    return (
-      proof.existingDeviceApproved === true &&
-      rec.existingDeviceKeyHash !== undefined &&
-      proof.deviceKeyHash === rec.existingDeviceKeyHash
-    );
+    return proof.existingDeviceApproved === true && this.isExistingDevice(rec, proof);
+  }
+
+  private isExistingDevice(rec: Verification, proof: CheckProof): boolean {
+    return rec.existingDeviceKeyHash !== undefined && proof.deviceKeyHash === rec.existingDeviceKeyHash;
   }
 
   /** Records still in flight live only until expiry plus the proof grace, so a sealed number can't outlive them. */
@@ -929,10 +1066,26 @@ export class Continuity {
     return Math.max(1, rec.expiresAt + PROOF_GRACE_MS - now);
   }
 
-  private async close(rec: Verification, status: "failed" | "expired") {
+  /** Closes an in-flight record. Returns the stored record instead if a parallel call already moved it on. */
+  private async close(rec: Verification, status: "failed" | "expired"): Promise<Verification | undefined> {
+    const cur = await this.store.get<Verification>(`ver:${rec.id}`);
+    if (cur && cur.status !== "pending" && cur.status !== "proved") return cur;
     rec.status = status;
     delete rec.phoneSealed;
     await this.save(rec);
+    return undefined;
+  }
+
+  /**
+   * Saves an in-flight record unless a parallel call already moved the stored copy on (final,
+   * vetoed, failed or expired), and returns the stored copy in that case. This narrows the
+   * last-writer-wins window to a read and a write; it is not a compare-and-set.
+   */
+  private async saveInFlight(rec: Verification): Promise<Verification | undefined> {
+    const cur = await this.store.get<Verification>(`ver:${rec.id}`);
+    if (cur && cur.status !== "pending" && cur.status !== "proved") return cur;
+    await this.save(rec);
+    return undefined;
   }
 
   private ttl(): number {
@@ -974,6 +1127,13 @@ function bindKey(appId: string, phoneHash: string) {
 function provKey(appId: string, phoneHash: string) {
   return `prov:${appId}:${phoneHash}`;
 }
+
+function claimKey(appId: string, phoneHash: string) {
+  return `claim:${appId}:${phoneHash}`;
+}
+
+/** A reply that vetoes held claims: "NO", "No.", "no, it wasn't me", "not me". */
+const VETO_TEXT = /^\s*(no|not\s+me)\b/i;
 
 function dayOf(t: number): string {
   return new Date(t).toISOString().slice(0, 10);

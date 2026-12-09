@@ -18,7 +18,7 @@ A developer swaps SMS verification for the v2.4 router in **two calls, the same 
 |---|---|---|
 | `new Continuity({ providers, policy?, store?, mode?, clock?, hmacKey? })` | Creates the router. Runs in **sandbox** by default. Live needs `mode: "live"`, an `hmacKey` (32+ bytes), a shared `store` that declares `persistent: true` (`MemoryStore` is refused) and real providers | `Twilio(sid, token).verify.v2.services(SID)` |
 | `v.start(phone, { appId?, context?, device?, exclude? })` | Picks the best available proof for this number and device and starts it | `verifications.create({ to, channel })` |
-| `v.check(id, proof?)` | Confirms the proof (typed code, silent result, inbound message). Returns verified, SIM status, hold, caps. Called again later it reports whether a hold has ended; `{ existingDeviceApproved: true, deviceKeyHash }` clears it at once, **only if `deviceKeyHash` is the key of the device bound before this verification** | `verificationChecks.create({ to, code })` |
+| `v.check(id, proof?)` | Confirms the proof (typed code, silent result, inbound message). Returns verified, SIM status, hold, caps. Called again later it reports whether a hold has ended; `{ existingDeviceApproved: true, deviceKeyHash }` clears it at once, **only if `deviceKeyHash` is the key of the device bound before this verification**; `{ existingDeviceRejected: true, deviceKeyHash }` with that key vetoes it | `verificationChecks.create({ to, code })` |
 | `v.on(event, handler)` | Events for holds, vetoes and risk changes | none |
 | `v.webhook(request)` | Turns a provider callback (inbound WhatsApp, MO-SMS, missed call, "NO" reply) into a result | none |
 
@@ -81,13 +81,13 @@ const r = await v.check(s.id, { code: userTypedCode });
 |---|---|---|
 | First-proof ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code last | `allowMethods` |
 | SIM-swap lookup | Run where a provider offers it. Cached 1 h for low-value signups only, never for new device or step-up. A lookup error means `unknown`, never `unchanged`. `"required"` makes a missing or failed lookup an error (`LOOKUP_UNAVAILABLE`) | `simSwapLookup`, `lookupCacheMinutes` |
-| Weak-proof hold | **24 h**, `reduced` caps: after an SMS or WhatsApp code, or after MO-SMS or missed call that no lookup confirms; one "reply NO" notice | `holdHours`, `notice` |
+| Weak-proof hold | **24 h**, `reduced` caps: after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call) unless the bound device of the same account proves the number again. Every held claim gets one "reply NO" notice; a NO or "not me" vetoes every claim still held on the number | `holdHours`, `notice` |
 | Epoch hold | **72 h**, `reversible_only` caps: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or is omitted against) the bound one. Only the bound device clears it early | `epochHoldHours` |
 | Device-unknown hold | **24 h**, `reduced` caps: a bound number re-verified when the binding has no device key | `holdHours` |
 | No downgrade | An account never gets a weaker proof than its strongest one (`DOWNGRADE_REFUSED`); a code is never accepted in place of a reverse or silent proof | `context.strongestFactor` |
 | No change over an unchecked path | Where the SIM can't be checked: `reduced` caps, no new payee, no credential change | — |
 | Roaming rule | A network change is a hold only within the home MCC, or when the lookup agrees; otherwise it only lowers the caps. Needs a lookup that returns `networkCode` | — |
-| Pumping budget | 200 SMS codes per prefix (`+` and 6 digits) per UTC day; a tripped prefix moves to a reverse flow, and never refuses while a reverse flow exists. Counts SMS codes only | `smsBudgetPerPrefixPerDay`, `prefixDigits` |
+| Pumping budget | 200 SMS codes per prefix (`+` and 6 digits) per UTC day; a tripped prefix moves to a reverse flow, and never refuses while a reverse flow exists. Counts SMS codes only, reserved with the store's atomic `incr` before each send; a failed send keeps its reservation. One missed-call verification in flight per number | `smsBudgetPerPrefixPerDay`, `prefixDigits` |
 | Limits | 10-minute expiry (a reverse proof that arrived in time has 5 more minutes to be checked); 5 checks; 5 starts per number per hour | `expiryMinutes`, `maxAttempts`, `maxStartsPerNumberPerHour` |
 | Signup-only | See §7 | — |
 

@@ -108,9 +108,9 @@ describe("africastalking: config", () => {
       "missed_call",
     ]);
   });
-  it("is a real provider (usable in live mode) and covers AT's SMS countries by default", () => {
-    const p = africastalking(cfg(f));
-    expect(p.sandboxOnly).toBeUndefined();
+  it("is a real provider when sandbox is false (usable in live mode) and covers AT's SMS countries by default", () => {
+    const p = africastalking(cfg(f, { sandbox: false, username: "myapp", store: new PersistentTestStore(createTestClock()) }));
+    expect(p.sandboxOnly).toBe(false);
     expect(p.prefixes).toContain("+254");
     expect(p.prefixes).toContain("+234");
   });
@@ -387,7 +387,7 @@ describe("africastalking through the router", () => {
   function live(fetch: typeof globalThis.fetch, extra: Partial<AfricasTalkingConfig> = {}, policy = {}) {
     const clock = createTestClock();
     const at = africastalking(cfg(fetch, extra));
-    const v = new Continuity({ mode: "live", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at], policy });
+    const v = new Continuity({ mode: "sandbox", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at], policy });
     return { v, at, clock };
   }
 
@@ -496,7 +496,7 @@ describe("africastalking through the router", () => {
       methods: [],
       lookupSimSwap: async () => ({ lastSimChangeAt: new Date(clock.now() - 3_600_000) }),
     };
-    const v = new Continuity({ mode: "live", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at, lookup] });
+    const v = new Continuity({ mode: "sandbox", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at, lookup] });
     const s = await v.start(KE);
     const r = await v.check(s.id, { code: sentCode(m.calls[0]!) });
     expect(r.simEpochStatus).toBe("changed");
@@ -511,11 +511,20 @@ describe("africastalking through the router", () => {
     await expect(v.start(KE)).rejects.toMatchObject({ code: "INVALID_PHONE", provider: "africastalking" });
   });
 
+  it("live mode refuses the AT sandbox endpoint, which is a simulator that sends nothing", () => {
+    const clock = createTestClock();
+    const at = africastalking(cfg(mockFetch([]).fn));
+    expect(at.sandboxOnly).toBe(true);
+    expect(
+      () => new Continuity({ mode: "live", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at] }),
+    ).toThrow(/sandbox-only/);
+  });
+
   it("a provider failure never falls back to a weaker method", async () => {
     const m = mockFetch([new Response("", { status: 500 }), new Response("", { status: 500 }), new Response("", { status: 500 })]);
     const clock = createTestClock();
     const at = africastalking(cfg(m.fn));
-    const v = new Continuity({ mode: "live", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at] });
+    const v = new Continuity({ mode: "sandbox", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at] });
     await expect(v.start(KE)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
   });
 
