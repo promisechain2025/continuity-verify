@@ -178,6 +178,74 @@ describe("F-D: a slow wrong-code write can't overwrite a finished verification",
   });
 });
 
+describe("Grok F4 / F7: late writes can't undo a finished verification", () => {
+  it("a redelivered proof webhook that read the record before it finished changes nothing", async () => {
+    const clock = createTestClock();
+    const st = new GatedStore(clock);
+    const v = new Continuity({ mode: "sandbox", clock, store: st, providers: [fakeMoSms(), fakeLookup()] });
+    const s = await v.start(KE, { appId: "app", device: { keyHash: KA } });
+    // Hold the first delivery's "proved" write; the redelivery proves and the check finalizes.
+    let release!: () => void;
+    st.gate = new Promise((r) => (release = r));
+    st.match = (k, val) => k === `ver:${s.id}` && val.status === "proved";
+    const first = v.sandbox.complete(s.id);
+    await tick();
+    await v.sandbox.complete(s.id);
+    const r = await v.check(s.id, { deviceKeyHash: KA });
+    expect(r.verified).toBe(true);
+    release();
+    await first;
+    expect((await no(v)).handled).toBe(true);
+    expect((await v.check(s.id)).vetoed).toBe(true);
+  });
+
+  it("six parallel right codes: one finalizes, none closes it as failed", async () => {
+    const { v } = mk([fakeSms(), fakeLookup()]);
+    const s = await v.start(KE, { appId: "app", device: { keyHash: KA } });
+    const out = await Promise.allSettled(Array.from({ length: 6 }, () => v.check(s.id, { code: "000000" })));
+    for (const o of out) {
+      if (o.status === "fulfilled") expect(o.value.verified || o.value.pending).toBe(true);
+      else expect((o.reason as ContinuityError).code).toBe("TOO_MANY_ATTEMPTS");
+    }
+    const after = await v.check(s.id);
+    expect(after.verified).toBe(true);
+    expect(after.hold.active).toBe(true);
+    const w = await v.webhook({ provider: "fakeSms", body: { type: "message", channel: "sms", from: KE, text: "NO" } });
+    expect(w.handled).toBe(true);
+  });
+
+  it("five wrong codes in parallel still close it as failed", async () => {
+    const { v } = mk([fakeSms(), fakeLookup()]);
+    const s = await v.start(KE, { appId: "app" });
+    await Promise.allSettled(Array.from({ length: 7 }, () => v.check(s.id, { code: "111111" })));
+    await expect(v.check(s.id, { code: "000000" })).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
+  });
+});
+
+describe("Grok F3 / M20: a NO at the end of a hold", () => {
+  it("a NO at or after holdUntil is not reported as handled, and the binding commits", async () => {
+    const { v, clock } = mk([fakeSms(), fakeMoSms(), fakeLookup()]);
+    const s = await v.start(KE, { appId: "app", device: { keyHash: KA }, exclude: ["mo_sms", "missed_call"] });
+    await v.check(s.id, { code: "000000" });
+    clock.advance("24h");
+    expect((await no(v)).handled).toBe(false);
+    const r = await v.check(s.id);
+    expect(r.vetoed).not.toBe(true);
+    expect(r.hold.active).toBe(false);
+  });
+
+  it("a NO 1 ms before holdUntil wins, and the time-based commit then changes nothing", async () => {
+    const { v, clock } = mk([fakeSms(), fakeMoSms(), fakeLookup()]);
+    const s = await v.start(KE, { appId: "app", device: { keyHash: KA }, exclude: ["mo_sms", "missed_call"] });
+    await v.check(s.id, { code: "000000" });
+    clock.advance(24 * 3_600_000 - 1);
+    expect((await no(v)).handled).toBe(true);
+    clock.advance(1);
+    expect((await v.check(s.id)).vetoed).toBe(true);
+    expect((await v.start(KE, { appId: "app", device: { keyHash: KA } })).method).not.toBe("reuse");
+  });
+});
+
 describe("F-E: a veto and an existing-device approval are settled once", () => {
   it("a NO that lands while the approval is committing either wins outright or is not reported as handled for that claim", async () => {
     const clock = createTestClock();

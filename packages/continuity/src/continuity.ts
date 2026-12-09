@@ -440,8 +440,9 @@ export class Continuity {
         if (proof.code === undefined && proof.token === undefined) {
           return this.result(rec);
         }
+        // Over the limit: refuse, but don't close here. An earlier attempt may still be waiting
+        // for the provider with the right code; the record closes once every attempt is wrong.
         if (rec.attempts >= this.policy.maxAttempts) {
-          await this.close(rec, "failed");
           throw new ContinuityError("TOO_MANY_ATTEMPTS", "too many attempts; start a new one");
         }
         // Claim the attempt atomically before asking the provider. `rec` was read before this
@@ -449,8 +450,6 @@ export class Continuity {
         // same count; the store's atomic incr gives each call its own attempt number.
         const attempt = await this.store.incr(`att:${rec.id}`, this.inFlightTtl(rec, now));
         if (attempt > this.policy.maxAttempts) {
-          rec.attempts = Math.max(rec.attempts, this.policy.maxAttempts);
-          await this.close(rec, "failed");
           throw new ContinuityError("TOO_MANY_ATTEMPTS", "too many attempts; start a new one");
         }
         rec.attempts = Math.max(rec.attempts + 1, attempt);
@@ -479,8 +478,11 @@ export class Continuity {
         if (!ok) {
           // `rec` was read before the provider call; a parallel check may have finalized or
           // closed it since. Never write this stale copy over a record that has moved on.
+          // Close as failed only when every allowed attempt has been answered wrong, so no right
+          // code can still be in flight.
+          const wrong = await this.store.incr(`wrong:${rec.id}`, this.inFlightTtl(rec, now));
           const moved =
-            rec.attempts >= this.policy.maxAttempts ? await this.close(rec, "failed") : await this.saveInFlight(rec);
+            wrong >= this.policy.maxAttempts ? await this.close(rec, "failed") : await this.saveInFlight(rec);
           return this.result(moved ?? rec);
         }
         rec.status = "proved";
