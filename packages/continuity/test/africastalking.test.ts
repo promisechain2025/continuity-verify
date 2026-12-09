@@ -121,7 +121,7 @@ describe("africastalking: sending SMS codes", () => {
     const m = mockFetch([atJson(101)]);
     const p = africastalking(cfg(m.fn, { senderId: "MYAPP" }));
     const res = await p.start!({ phone: KE, method: "sms_code", verificationId: "ver_1" });
-    expect(res).toEqual({ ref: "ATXid_123" });
+    expect(res).toEqual({ ref: "ATXid_123", codeLength: 6 });
     expect(m.calls).toHaveLength(1);
     const c = m.calls[0]!;
     expect(c.url).toBe(AFRICASTALKING_SMS_URL.sandbox);
@@ -390,6 +390,12 @@ describe("africastalking through the router", () => {
     const v = new Continuity({ mode: "sandbox", clock, store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), providers: [at], policy });
     return { v, at, clock };
   }
+
+  it("next.length is the adapter's codeLength (the digits it generates)", async () => {
+    const m = mockFetch([atJson(101), atJson(101)]);
+    expect((await live(m.fn).v.start(KE)).next).toEqual({ type: "enter_code", length: 6 });
+    expect((await live(m.fn, { codeLength: 5 }).v.start(KE)).next).toEqual({ type: "enter_code", length: 5 });
+  });
 
   it("SMS code end to end: sent by AT, checked locally, weak-proof hold of 24 h", async () => {
     const m = mockFetch([atJson(101), atJson(101)]);

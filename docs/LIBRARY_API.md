@@ -272,7 +272,7 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 
 ### 8d. Sinch Verification adapter, SMS (mock-tested only, not live-verified)
 
-`sinchVerification({ applicationKey, applicationSecret, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
+`sinchVerification({ applicationKey, applicationSecret, expiry?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
 
 | Sinch answer | Library error |
 |---|---|
@@ -284,6 +284,14 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 | check: status `ERROR` | `PROVIDER_ERROR` |
 
 **Basic authentication only.** Sinch recommends application-signed requests for production; they are not implemented, and an app whose minimum authentication level is "signed" will be refused (`PROVIDER_ERROR`). No `sendNotice`, no SIM lookup, no callbacks.
+
+**Code validity (`expiry`).** Every start sends `smsOptions: { expiry }`, default `"00:10:00"` (10 minutes). Pass `HH:MM:SS` or whole minutes, from 30 seconds to 1 hour; anything else throws `INVALID_CONFIG`. Without it, a live test on 2026-12-09 saw Sinch use a very short default and mark the verification "Expired" about 20 seconds after start.
+
+**Code length hint.** Sinch's default SMS code is 4 digits, so `start` answers `next: { type: "enter_code", length: 4 }`. Set `codeLength` if your Sinch app sends another length. Providers can report it through the optional `codeLength` of their start result; Vonage and Africa's Talking report their `codeLength`, and Twilio the `codeLength` you configure or the `code_length` of the service it finds by name. Without a report, the hint is `policy.codeLength` (6).
+
+**One wrong code ends a Sinch verification.** In the live test a wrong code got error 40003 and Sinch then marked the verification `FAIL`, so the right code sent afterwards was refused. The library counts it as one wrong attempt and leaves the verification open; start a new verification after a wrong Sinch code.
+
+**Regional hosts.** The start answer's `_links` may point to a regional host (for example `dc-euc1-std.verification.api.sinch.com`). The global host worked for the report in the live test, so the adapter does not follow the links.
 
 ### 8e. Your own provider, and the conformance kit
 

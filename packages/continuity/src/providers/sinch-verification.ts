@@ -13,8 +13,10 @@ import { makeHttpClient, providerError, redact } from "./http.js";
  *  - Result and reason codes: https://support.sinch.com/hc/en-us/articles/56257335304851-Verification-Result-and-Reason-Codes
  *
  * Calls (host https://verification.api.sinch.com, HTTP Basic auth with the application key and secret):
- *  - start: POST /verification/v1/verifications   { identity: { type: "number", endpoint }, method: "sms" }
- *           answers { id }; the verification id is stored as `ref`.
+ *  - start: POST /verification/v1/verifications   { identity: { type: "number", endpoint }, method: "sms", smsOptions: { expiry } }
+ *           answers { id }; the verification id is stored as `ref`. `expiry` defaults to "00:10:00".
+ *           The answer's `_links` may point to a regional host (for example dc-euc1-std.verification.api.sinch.com);
+ *           the global host worked for the report in the live test (2026-12-09), so the links are not followed.
  *  - check: PUT  /verification/v1/verifications/id/{id}   { method: "sms", sms: { code } }
  *           answers { status: "SUCCESSFUL" | "FAIL" | "PENDING" | ... }
  *
@@ -22,15 +24,58 @@ import { makeHttpClient, providerError, redact } from "./http.js";
  * requests "recommended for production"; signed requests are NOT implemented here, and if your Sinch
  * app's minimum auth level is set to signed requests, this adapter will be refused (mapped to PROVIDER_ERROR).
  * Sinch generates, sends and checks the code. No `sendNotice`, no SIM lookup, no callbacks.
+ *
+ * One wrong code ends it: in the live test (2026-12-09) a wrong code got error 40003 and Sinch then marked the
+ * verification FAIL, so the right code sent afterwards was refused. The library still counts that as one wrong
+ * attempt and leaves the verification open; the app should start a new verification after a wrong Sinch code.
  */
 
 export const SINCH_VERIFICATION_BASE_URL = "https://verification.api.sinch.com/verification/v1";
+
+/** Default code validity sent as `smsOptions.expiry`. */
+export const SINCH_DEFAULT_EXPIRY = "00:10:00";
+const MIN_EXPIRY_SECONDS = 30;
+const MAX_EXPIRY_SECONDS = 60 * 60;
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Turns `expiry` (HH:MM:SS string or whole minutes) into a validated HH:MM:SS string. */
+function normaliseExpiry(v: string | number | undefined, bad: (m: string) => Error): string {
+  if (v === undefined) return SINCH_DEFAULT_EXPIRY;
+  let seconds: number;
+  if (typeof v === "number") {
+    if (!Number.isInteger(v)) throw bad("expiry as a number must be a whole number of minutes");
+    seconds = v * 60;
+  } else if (typeof v === "string" && /^\d{2}:\d{2}:\d{2}$/.test(v)) {
+    const [h, m, sec] = v.split(":").map(Number) as [number, number, number];
+    if (m > 59 || sec > 59) throw bad("expiry must be HH:MM:SS with minutes and seconds below 60");
+    seconds = h * 3600 + m * 60 + sec;
+  } else {
+    throw bad('expiry must be "HH:MM:SS" or a whole number of minutes');
+  }
+  if (seconds < MIN_EXPIRY_SECONDS || seconds > MAX_EXPIRY_SECONDS) {
+    throw bad("expiry must be between 30 seconds and 1 hour");
+  }
+  return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`;
+}
 
 export interface SinchVerificationConfig {
   /** Sinch Verification application key. */
   applicationKey: string;
   /** Sinch Verification application secret. Never logged or put in an error. */
   applicationSecret: string;
+  /**
+   * How long the SMS code stays valid, sent as `smsOptions.expiry`. A string `HH:MM:SS`, or a whole
+   * number of minutes. Default 10 minutes (`"00:10:00"`). Allowed: 30 seconds to 1 hour.
+   * Always sent: without it Sinch used its own very short default in a live test (2026-12-09), and the
+   * code was marked "Expired" about 20 seconds after start.
+   */
+  expiry?: string | number;
+  /**
+   * Digits in the SMS code, reported as `next.length` of `{ type: "enter_code" }`. Default 4
+   * (Sinch's default SMS code, 4 digits in the live test of 2026-12-09). Set it if your Sinch app sends another length.
+   */
+  codeLength?: number;
   /** SMS language for the `Accept-Language` header, such as "en-US". Default: the app's default. */
   locale?: string;
   /** E.164 prefixes covered. Default: worldwide (Sinch decides what it can reach). */
@@ -98,6 +143,9 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
   }
   if (typeof cfg.applicationSecret !== "string" || !cfg.applicationSecret.trim()) throw bad("applicationSecret is required");
   if (cfg.locale !== undefined && !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(cfg.locale)) throw bad("locale must look like en-US");
+  const expiry = normaliseExpiry(cfg.expiry, bad);
+  const codeLength = cfg.codeLength ?? 4;
+  if (!Number.isInteger(codeLength) || codeLength < 4 || codeLength > 10) throw bad("codeLength must be an integer from 4 to 10");
   const maxRetries = cfg.maxRetries ?? 1;
   if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 5) throw bad("maxRetries must be an integer from 0 to 5");
 
@@ -124,7 +172,7 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
       const r = await request({
         method: "POST",
         url: `${SINCH_VERIFICATION_BASE_URL}/verifications`,
-        json: { identity: { type: "number", endpoint: req.phone }, method: "sms" },
+        json: { identity: { type: "number", endpoint: req.phone }, method: "sms", smsOptions: { expiry } },
         ...(cfg.locale ? { headers: { "Accept-Language": cfg.locale } } : {}),
         // Sends an SMS: never retried after it may have reached Sinch.
         retry: "send",
@@ -134,7 +182,7 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
       if (!r.ok) throwFor(r.status, r.body);
       const id = (r.body as { id?: unknown } | undefined)?.id;
       if (typeof id !== "string" || !VERIFICATION_ID.test(id)) throw providerError(NAME, "PROVIDER_ERROR", "unexpected response: no verification id");
-      return { ref: id };
+      return { ref: id, codeLength };
     },
 
     async check(req: ProviderCheckRequest): Promise<{ ok: boolean }> {

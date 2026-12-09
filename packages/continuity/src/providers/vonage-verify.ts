@@ -168,7 +168,7 @@ export function vonageVerify(cfg: VonageVerifyConfig): VonageVerifyProvider {
       if (!r.ok) throwFor(r.status, r.body);
       const id = (r.body as { request_id?: unknown } | undefined)?.request_id;
       if (typeof id !== "string" || !REQUEST_ID.test(id)) throw providerError(NAME, "PROVIDER_ERROR", "unexpected response: no request_id");
-      return { ref: id };
+      return { ref: id, codeLength };
     },
 
     async check(req: ProviderCheckRequest): Promise<{ ok: boolean }> {
