@@ -118,7 +118,7 @@ Phase 1 adapters (v0 implements fake/sandbox providers plus the first real adapt
 
 | Provider | Use |
 |---|---|
-| Twilio (Verify / SMS) | drop-in migration path; also international comparison |
+| Twilio (Verify / SMS) | drop-in migration path; also international comparison. Verify adapter: §8b (pre-release) |
 | Vonage (Verify v2) | WhatsApp-first fallback workflows |
 | Firebase PNV | carrier silent authentication where supported |
 | Telnyx, Africa's Talking | local-cost SMS routes; Africa's Talking SIM-swap insights |
@@ -205,6 +205,47 @@ The router passes an adapter's `ContinuityError` through with its own code (prev
 **Retry caveat:** a timeout or lost response may mean AT accepted the message. A retry sends the **same** code again, so the user may get two identical SMS. Reduce `maxRetries` if that matters.
 
 **Pumping breaker and holds** are the router's and apply unchanged: the breaker counts each SMS-code start and, when tripped, moves the prefix to MO-SMS or missed call (AT then sends nothing); SMS-code and unconfirmed MO-SMS / missed-call proofs get the 24 h weak-proof hold and the notice.
+
+### 8b. Twilio Verify adapter (pre-release, not yet used against the live API in a release)
+
+`twilioVerify(config)` returns a `Provider` for the `sms_code` method that talks to Twilio's **Verify v2** REST API with `fetch` and HTTP basic auth (no SDK, zero runtime dependencies). Twilio generates, sends and checks the code, so the adapter keeps no code state. It is not marked sandbox-only, so it can be used in live mode. It has only been tested against mocked responses; treat it as pre-release.
+
+```ts
+import { Continuity, twilioVerify } from "@promisechain/continuity";
+
+const twilio = twilioVerify({
+  accountSid: process.env.TWILIO_ACCOUNT_SID!, // "AC" + 32 hex
+  authToken: process.env.TWILIO_AUTH_TOKEN!,
+  verifySid: process.env.TWILIO_VERIFY_SID,    // optional "VA" + 32 hex; omit to find or create a service
+  serviceName: "Continuity",                   // used when verifySid is omitted (max 30 chars, no personal data)
+  maxRetries: 0,                               // optional: never risk a second SMS on a transient error
+});
+const v = new Continuity({ mode: "live", providers: [twilio], store: myPersistentStore, hmacKey });
+```
+
+| What | How |
+|---|---|
+| `start` | `POST /v2/Services/{VA...}/Verifications` with `To` and `Channel=sms`. The verification SID (`VE...`) is stored as `ref` |
+| `check` | `POST /v2/Services/{VA...}/VerificationCheck` with `VerificationSid` and `Code`. `approved` is a pass; `pending` (wrong code), `canceled`, expired, or "already approved / not found" (`20404`) are a plain fail. A non-numeric code never reaches Twilio |
+| Service | With `verifySid` it is used directly. Without it, the first `start` finds a service whose friendly name is `serviceName` or creates one, then reuses it. Helpers: `findTwilioVerifyService`, `createTwilioVerifyService`, `ensureTwilioVerifyService` |
+| Hold | An SMS code is a weak first proof, so the router's 24 h `weak_first_proof` hold and `reduced` caps apply as for any code |
+
+Error mapping (the message carries Twilio's code, never credentials):
+
+| Twilio | Library error |
+|---|---|
+| `21608` (trial account, number not verified), `60200` (invalid parameter), `21211`, `21214`, `21614`, `60205` (landline) | `INVALID_PHONE` |
+| HTTP 429, `20429`, `60203` (max sends; `retryAfter` 600), `60212` | `RATE_LIMITED` |
+| `60202` or status `max_attempts_reached` on check | `TOO_MANY_ATTEMPTS` |
+| `401` / `403` / `20003` | `PROVIDER_ERROR` ("authentication failed") |
+| Anything else (for example `60410` Fraud Guard block, `21408` region not enabled) | `PROVIDER_ERROR` with Twilio's code and message |
+
+Limits, stated plainly:
+- **Trial accounts** can send only to numbers verified in the Twilio console.
+- **No "reply NO" notice.** Verify only sends its own template, so the adapter has no `sendNotice` and the router sends no notice for a Twilio code. The 24 h hold still applies; the app needs its own way to tell the user.
+- **No SIM-swap lookup** (`lookupSimSwap`) in this adapter, so the SIM status is `unknown` and caps stay `reduced`.
+- **Retries on `start`** (default 1, for network errors, timeouts, 429 without a per-number code, and 5xx) can send the same user two codes if the first response was lost. Use `maxRetries: 0` to rule that out. `check` is not retried on network errors, because the code may already have been approved.
+- Twilio Verify's own limits apply (for example 5 sends per number per 10 minutes). The router's pumping breaker counts only the library's own `sms_code` starts.
 
 ## 9. Webhooks and events
 

@@ -126,6 +126,21 @@ app.post("/hooks/at/:token", async (req, res) => {
 
 Covers SMS codes (generated and checked by the adapter), the "reply NO" notice, incoming SMS for reverse MO-SMS and NO replies, inbound voice callbacks for missed calls, and delivery reports (reported, not a proof). Not covered: AT SIM-swap lookup, WhatsApp, USSD. AT does not sign callbacks, so `webhookAuth` (a `url_token` made with `generateWebhookToken()`, or an IP allowlist) is required. Retry caveat: after a timeout or lost response, a retry sends the same code again, so the user may get two identical SMS. Details: [`docs/LIBRARY_API.md` §8a](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
+## Twilio Verify (pre-release adapter)
+
+```ts
+import { Continuity, twilioVerify } from "@promisechain/continuity";
+
+const twilio = twilioVerify({
+  accountSid: process.env.TWILIO_ACCOUNT_SID!,
+  authToken: process.env.TWILIO_AUTH_TOKEN!,
+  verifySid: process.env.TWILIO_VERIFY_SID, // optional; omit to find or create a service named "Continuity"
+});
+const v = new Continuity({ mode: "live", providers: [twilio], store: myPersistentStore, hmacKey });
+```
+
+Sends the SMS code through Twilio Verify v2 and checks it with `VerificationCheck` (`fetch` only, no SDK). **Pre-release: tested against mocked responses only.** A Twilio trial account can send only to verified numbers (otherwise `INVALID_PHONE`). Verify cannot send the "reply NO" notice, and this adapter has no SIM-swap lookup. Error mapping, helpers and limits: [`docs/LIBRARY_API.md` §8b](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
+
 ## Errors
 
 All errors are `ContinuityError` with a stable `code`: `INVALID_PHONE`, `INVALID_CONFIG`, `NO_PROVIDER_FOR_ROUTE`, `DOWNGRADE_REFUSED`, `NOT_FOUND`, `EXPIRED`, `TOO_MANY_ATTEMPTS`, `PROOF_MISMATCH`, `RATE_LIMITED` (with `retryAfter`), `BREAKER_OPEN`, `RECOVERY_NOT_SUPPORTED`, `PROVIDER_ERROR`. No failure falls back to a weaker method.

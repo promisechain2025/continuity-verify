@@ -30,3 +30,14 @@ export {
   type AfricasTalkingDeliveryReport,
   type AfricasTalkingCallback,
 } from "./providers/africastalking.js";
+export {
+  twilioVerify,
+  createTwilioVerifyService,
+  findTwilioVerifyService,
+  ensureTwilioVerifyService,
+  TWILIO_VERIFY_BASE_URL,
+  type TwilioVerifyConfig,
+  type TwilioVerifyProvider,
+  type TwilioVerifyServiceInfo,
+  type TwilioVerifyServiceAuth,
+} from "./providers/twilio-verify.js";
