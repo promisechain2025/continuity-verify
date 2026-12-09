@@ -308,14 +308,23 @@ export interface StoreConformanceOptions {
   concurrency?: number;
   /** Set false for a store meant for sandbox only. Default true: live mode needs `persistent: true`. */
   expectPersistent?: boolean;
+  /**
+   * A second instance of the same store, on its own connection (as another server would have).
+   * With it, the kit checks that data written by one instance is read by the other and that
+   * concurrent `incr` calls split across both stay atomic. Without it those checks are skipped:
+   * a store that is atomic only inside one process (a mutex around GET then SET) would pass.
+   */
+  peer?: Store;
   /** Checks to skip, by id, with the reason. */
   skip?: Record<string, string>;
 }
 
 /**
  * Store conformance kit: checks that a `Store` (yours or a built-in adapter) behaves the way the
- * router relies on: JSON round-trip, overwrite and delete, TTL expiry, and an atomic `incr` whose
- * TTL is set on the first increment only. It writes keys under a random `conformance:` prefix and
+ * router relies on: JSON round-trip (Unicode edge cases included), overwrite and delete, TTL expiry,
+ * a set without a TTL clearing an earlier one, and an atomic `incr` whose TTL is set on the first
+ * increment only. Pass `peer` to also check sharing and atomicity across two instances. The
+ * `persistent` check only reads the flag: it can't tell whether data really survives a restart. It writes keys under a random `conformance:` prefix and
  * deletes them at the end. Run it against a real but disposable database: it waits for TTLs to pass.
  */
 export async function runStoreConformance(store: Store, opts: StoreConformanceOptions = {}): Promise<ConformanceReport> {
@@ -343,6 +352,10 @@ export async function runStoreConformance(store: Store, opts: StoreConformanceOp
       await fn();
       results.push({ id, title, status: "pass" });
     } catch (e) {
+      if (e instanceof Skip) {
+        results.push({ id, title, status: "skip", detail: `skipped: ${e.message}` });
+        return;
+      }
       results.push({ id, title, status: "fail", detail: e instanceof Error ? e.message : String(e) });
     }
   }
@@ -361,6 +374,13 @@ export async function runStoreConformance(store: Store, opts: StoreConformanceOp
     for (const v of ["plain", 0, false, null, []] as const) {
       await store.set(key("rt2"), v);
       must(deepEqual(await store.get(key("rt2")), v), `${JSON.stringify(v)} did not round-trip`);
+    }
+  });
+  await check("store.unicode", "strings with NUL, lone surrogates, emoji and line separators round-trip", async () => {
+    for (const v of ["a\u0000b", "\ud800", "x\udc00y", "\u{1F680} caf\u00e9", "l\u2028m\u2029n", "\u202eRTL"]) {
+      await store.set(key("uni"), { v });
+      const back = (await store.get<{ v: string }>(key("uni")))?.v;
+      must(back === v, `${JSON.stringify(v)} came back as ${JSON.stringify(back)}`);
     }
   });
   await check("store.missing", "a missing key reads as undefined", async () => {
@@ -392,14 +412,33 @@ export async function runStoreConformance(store: Store, opts: StoreConformanceOp
     must(sorted.every((v, i) => v === i + 1), `got ${JSON.stringify(sorted.slice(0, 10))}${n > 10 ? "..." : ""}; increments were lost or repeated`);
   });
 
+  await check("store.shared", "a value written by one instance is read by the other (peer)", async () => {
+    if (!opts.peer) throw new Skip("no peer instance given (options.peer): sharing across instances not checked");
+    await store.set(key("shared"), { from: "a" });
+    must(deepEqual(await opts.peer.get(key("shared")), { from: "a" }), "the peer did not see the value: instances don't share data");
+    await opts.peer.del(key("shared"));
+    must((await store.get(key("shared"))) === undefined, "a delete on the peer was not seen");
+  });
+  await check("store.incr_atomic_peer", `${n} concurrent incr calls split across two instances return each of 1..${n} exactly once`, async () => {
+    if (!opts.peer) throw new Skip("no peer instance given (options.peer): atomicity across instances not checked");
+    const k = key("atomic-peer");
+    const peer = opts.peer;
+    const got = await Promise.all(Array.from({ length: n }, (_, i) => (i % 2 ? peer : store).incr(k, 60_000)));
+    const sorted = [...got].sort((a, b) => a - b);
+    must(sorted.every((v, i) => v === i + 1), `got ${JSON.stringify(sorted.slice(0, 10))}${n > 10 ? "..." : ""}; increments were lost or repeated across instances`);
+  });
+
   // TTL checks share one wait.
   const kTtl = key("ttl");
   const kKeep = key("keep");
   const kCnt = key("cnt");
+  const kCleared = key("cleared");
   let ttlSetup: string | undefined;
   try {
     await store.set(kTtl, "short", ttl);
     await store.set(kKeep, "kept");
+    await store.set(kCleared, "first", ttl);
+    await store.set(kCleared, "second"); // no TTL: must clear the first one's
     await store.incr(kCnt, ttl);
     await store.incr(kCnt, 3_600_000); // must NOT extend the expiry set by the first increment
   } catch (e) {
@@ -414,6 +453,10 @@ export async function runStoreConformance(store: Store, opts: StoreConformanceOp
     must(ttlSetup === undefined, `setup failed: ${ttlSetup}`);
     must((await store.get(kTtl)) === undefined, `the value was still there ${wait} ms after a ${ttl} ms TTL`);
     must((await store.get(kKeep)) === "kept", "a value without a TTL disappeared");
+  });
+  await check("store.set_clears_ttl", "a set without a TTL replaces an earlier TTL (the value stays)", async () => {
+    must(ttlSetup === undefined, `setup failed: ${ttlSetup}`);
+    must((await store.get(kCleared)) === "second", "a value re-set without a TTL still expired with the old TTL");
   });
   await check("store.incr_ttl_first_only", "incr sets the TTL on the first increment only; after it expires the count restarts at 1", async () => {
     must(ttlSetup === undefined, `setup failed: ${ttlSetup}`);
@@ -430,6 +473,8 @@ export async function runStoreConformance(store: Store, opts: StoreConformanceOp
   }
   return { provider: opts.name ?? "store", passed: results.every((r) => r.status !== "fail"), results };
 }
+
+class Skip extends Error {}
 
 function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;

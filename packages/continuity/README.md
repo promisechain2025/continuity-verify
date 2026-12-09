@@ -233,13 +233,15 @@ import { postgresStore, redisStore } from "@promisechain/continuity";
 declare const redis: { call(command: string, ...args: string[]): Promise<unknown> }; // ioredis
 declare const pool: { query(text: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> }; // pg Pool
 
-const fromRedis = redisStore({ send: (args) => redis.call(args[0]!, ...args.slice(1)) }); // node-redis: (args) => client.sendCommand(args)
+const fromRedis = redisStore({ send: (args) => redis.call(args[0]!, ...args.slice(1)) }); // node-redis: (args) => client.sendCommand(args); see LIBRARY_API §8f for a cluster client
 
 const fromPostgres = postgresStore(pool, { table: "continuity_store" });
 await fromPostgres.createTable(); // once, at deploy time
 ```
 
-Both declare `persistent: true`, keep the increment and its expiry atomic, and pass the store conformance kit (`runStoreConformance` in `@promisechain/continuity/testing`) against real Redis and Postgres in CI. Writing your own store? Run the same kit against it.
+Both declare `persistent: true`, keep the increment and its expiry atomic, refuse bad TTLs and keys before sending anything, and pass the store conformance kit (`runStoreConformance` in `@promisechain/continuity/testing`) against real Redis and Postgres in CI, with a second connection as a peer. Writing your own store? Run the same kit against it, and pass a second instance as `peer`: without one, the kit can't tell an `incr` that is atomic across servers from one that is atomic in one process only.
+
+**Durability is the database's.** Holds, vetoes and limits live in the store, so a store that loses data on restart or under memory pressure loses them too. On Redis, run with AOF (`appendonly yes`, `appendfsync everysec` or stricter) and `maxmemory-policy noeviction`. On Postgres, the default READ COMMITTED isolation is right (stricter levels work: serialization failures are retried), and run `purgeExpired()` on a schedule.
 
 ## Bring your own provider
 

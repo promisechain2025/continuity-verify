@@ -8,9 +8,11 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 - **Store adapters for live mode** (roadmap R1): `redisStore({ send, prefix? })` and `postgresStore(client, { table? })`. Both are duck-typed: you pass your own Redis or Postgres client, so the package keeps zero runtime dependencies.
   - Both declare `persistent: true`.
   - `incr` is atomic, with its expiry set on the first increment only: a Lua script in Redis, `INSERT ... ON CONFLICT DO UPDATE` in Postgres.
-  - TTLs use the database's clock.
-  - Postgres adds `createTable()` and `purgeExpired()`.
-- **Store conformance kit:** `runStoreConformance(store, options)` in `@promisechain/continuity/testing`. It checks persistence, JSON round-trip, overwrite and delete, unusual keys, TTL expiry, atomic `incr` under concurrency, and that `incr` sets its TTL on the first increment only.
+  - TTLs use the database's clock. Both refuse a non-finite, non-positive or over-10-year TTL, and a key with NUL or a lone surrogate, with `INVALID_INPUT` before sending anything (a bad TTL used to leave a Redis counter with no expiry).
+  - Postgres stores values as JSON text, so the values every other store keeps (NUL, lone surrogates) work too; retries writes on serialization failures (REPEATABLE READ, SERIALIZABLE); and adds `createTable()` and a batched `purgeExpired()`.
+- **Store conformance kit:** `runStoreConformance(store, options)` in `@promisechain/continuity/testing`. It checks the `persistent` flag, JSON round-trip with Unicode edge cases, overwrite and delete, unusual keys, TTL expiry, that a set without a TTL clears an earlier one, atomic `incr` under concurrency, and that `incr` sets its TTL on the first increment only. With `peer` (a second instance), it also checks that data is shared and that `incr` is atomic across instances; without it, those checks are skipped.
+- New error code `INVALID_INPUT` for values a store refuses.
+- Docs: durability settings (Redis AOF and `noeviction`; Postgres isolation and purging) and node-redis cluster clients.
 - CI runs both adapters against real Redis 7 and Postgres 16. The test clients need no npm database drivers: a small RESP client, and `psql`.
 
 ### Changed

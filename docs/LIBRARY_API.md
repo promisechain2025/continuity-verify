@@ -292,17 +292,20 @@ Live mode needs a shared store that declares `persistent: true`. Two adapters sh
 
 | Adapter | You pass | How it works |
 |---|---|---|
-| `redisStore({ send, prefix? })` | `send(args)`, a function that runs one Redis command. ioredis: `(a) => redis.call(a[0]!, ...a.slice(1))`; node-redis v4+: `(a) => client.sendCommand(a)` | JSON values under `prefix` (default `continuity:`); TTL with `SET ... PX` (Redis time); `incr` is one Lua script (`REDIS_INCR_SCRIPT`), so the increment and its first expiry are atomic |
-| `postgresStore(client, { table? })` | anything with `query(text, params)` returning `{ rows }`, such as a `pg` `Pool` | One table `(k text primary key, v jsonb, expires_at timestamptz)`; `createTable()` once, `purgeExpired()` on a schedule. TTL uses the database clock; `incr` is one `INSERT ... ON CONFLICT DO UPDATE`. Parameters are plain strings, so any driver can bind them |
+| `redisStore({ send, prefix? })` | `send(args)`, a function that runs one Redis command. ioredis: `(a) => redis.call(a[0]!, ...a.slice(1))`; node-redis v4+: `(a) => client.sendCommand(a)`; a node-redis **cluster** client needs the key to route: `(a) => cluster.sendCommand(a[0] === "EVAL" ? a[3] : a[1], false, a)` | JSON values under `prefix` (default `continuity:`); TTL with `SET ... PX` (Redis time); `incr` is one Lua script (`REDIS_INCR_SCRIPT`), so the increment and its first expiry are atomic |
+| `postgresStore(client, { table? })` | anything with `query(text, params)` returning `{ rows }`, such as a `pg` `Pool` (wrap other drivers in that shape) | One table `(k text primary key, v text, expires_at timestamptz)`, values as JSON text (`jsonb` would refuse `\u0000` and lone surrogates); `createTable()` once, `purgeExpired()` on a schedule (deletes in batches of 10,000). TTL uses the database clock (`clock_timestamp()`); `incr` is one `INSERT ... ON CONFLICT DO UPDATE`. Writes are retried on serialization failures (40001, 40P01), which only REPEATABLE READ or SERIALIZABLE raise. Parameters are plain strings, so any driver can bind them |
 
 **Store conformance kit.** `runStoreConformance(store, options)` from `@promisechain/continuity/testing` checks a store, built-in or your own:
-- `persistent: true`;
-- JSON round-trip, overwrite and delete, and unusual keys;
-- TTL expiry;
+- `persistent: true` (the flag only: the kit can't restart your database);
+- JSON round-trip, Unicode edge cases (NUL, lone surrogates, emoji, line separators), overwrite and delete, and unusual keys;
+- TTL expiry, and a set without a TTL clearing an earlier one;
 - atomic `incr` under concurrency;
-- `incr` sets its TTL on the first increment only.
+- `incr` sets its TTL on the first increment only;
+- with `peer` (a second instance on its own connection): data is shared, and `incr` calls split across both instances stay atomic. Without `peer` these two checks are reported as skipped.
 
-It uses a random key prefix, waits for TTLs to pass, and cleans up after itself. CI runs both adapters against real Redis 7 and Postgres 16. Status: tested against real servers (local and CI), not load-tested.
+It uses a random key prefix, waits for TTLs to pass, and cleans up after itself.
+
+Both adapters refuse, with `INVALID_INPUT` and before sending anything, a TTL that is not a finite number of ms above 0 and at most 10 years, and a key that is empty or contains NUL or a lone surrogate. **Durability is the database's:** on Redis use AOF (`appendonly yes`) and `maxmemory-policy noeviction`, or a restart or an eviction forgets holds, vetoes and limits. CI runs both adapters against real Redis 7 and Postgres 16. Status: tested against real servers (local and CI), not load-tested.
 
 ## 9. Webhooks and events
 

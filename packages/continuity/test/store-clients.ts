@@ -71,13 +71,13 @@ function parse(b: Buffer, i: number): { value: unknown; end: number } | null {
 }
 
 /** PgQueryable over the psql CLI: each query is one psql run, parameters sent with \bind. */
-export function psqlClient(url: string): PgQueryable {
+export function psqlClient(url: string, env: Record<string, string> = {}): PgQueryable {
   const quote = (v: unknown) => `'${String(v).replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\n/g, "\\n")}'`;
   return {
     query(text, params = []) {
       const script = params.length ? `${text} \\bind ${params.map(quote).join(" ")} \\g\n` : `${text};\n`;
       return new Promise((ok, fail) => {
-        const p = spawn("psql", [url, "-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1"], { stdio: ["pipe", "pipe", "pipe"] });
+        const p = spawn("psql", [url, "-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
         let out = "";
         let err = "";
         p.stdout.on("data", (d) => (out += d));

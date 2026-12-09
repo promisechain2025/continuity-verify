@@ -1,5 +1,6 @@
 import { ContinuityError } from "../errors.js";
 import type { Store } from "../store.js";
+import { checkKey, ttlArg } from "./common.js";
 
 /**
  * Redis-backed `Store` for live mode. Zero dependencies: you pass a function that sends one
@@ -8,12 +9,15 @@ import type { Store } from "../store.js";
  * ```ts
  * // ioredis
  * const store = redisStore({ send: (args) => redis.call(args[0]!, ...args.slice(1)) });
- * // node-redis v4 or later
+ * // node-redis v4 or later (a single client; for a cluster client, pass the key so it can route:
+ * // (args) => cluster.sendCommand(args[0] === "EVAL" ? args[3] : args[1], false, args))
  * const store = redisStore({ send: (args) => client.sendCommand(args) });
  * ```
  *
- * Values are stored as JSON strings. TTLs use Redis time (`SET ... PX`). `incr` is one Lua
- * script, so the increment and the first-time expiry are atomic.
+ * Values are stored as JSON strings. TTLs use Redis time
+ * (`SET ... PX`). `incr` is one Lua script on one key, so the increment and the first-time expiry
+ * are atomic, and it is Cluster-safe. Durability is Redis's: run it with AOF (`appendonly yes`)
+ * and `maxmemory-policy noeviction`, or a restart or eviction forgets holds and limits.
  */
 export interface RedisStoreOptions {
   /** Sends one command (for example `["GET", "key"]`) and resolves with Redis's reply. */
@@ -32,8 +36,8 @@ export function redisStore(opts: RedisStoreOptions): Store {
   }
   const prefix = opts.prefix ?? "continuity:";
   if (typeof prefix !== "string") throw new ContinuityError("INVALID_CONFIG", "redisStore prefix must be a string");
-  const k = (key: string) => prefix + key;
-  const ms = (ttlMs: number) => String(Math.max(1, Math.ceil(ttlMs)));
+  if (prefix !== "") checkKey("redisStore", prefix);
+  const k = (key: string) => prefix + checkKey("redisStore", key);
 
   return {
     persistent: true,
@@ -43,16 +47,18 @@ export function redisStore(opts: RedisStoreOptions): Store {
       return JSON.parse(typeof v === "string" ? v : String(v)) as T;
     },
     async set<T>(key: string, value: T, ttlMs?: number): Promise<void> {
-      const json = JSON.stringify(value);
-      await opts.send(ttlMs ? ["SET", k(key), json, "PX", ms(ttlMs)] : ["SET", k(key), json]);
+      const json = JSON.stringify(value); // lone surrogates come out escaped
+      // A set without a TTL clears any earlier TTL (plain SET does), as MemoryStore does.
+      await opts.send(ttlMs === undefined ? ["SET", k(key), json] : ["SET", k(key), json, "PX", ttlArg("redisStore", ttlMs)]);
     },
     async del(key: string): Promise<void> {
       await opts.send(["DEL", k(key)]);
     },
     async incr(key: string, ttlMs: number): Promise<number> {
-      const n = Number(await opts.send(["EVAL", REDIS_INCR_SCRIPT, "1", k(key), ms(ttlMs)]));
+      const n = Number(await opts.send(["EVAL", REDIS_INCR_SCRIPT, "1", k(key), ttlArg("redisStore", ttlMs)]));
       if (!Number.isSafeInteger(n)) throw new ContinuityError("PROVIDER_ERROR", "redisStore: INCR returned a non-integer");
       return n;
     },
   };
 }
+
