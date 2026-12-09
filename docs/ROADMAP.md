@@ -33,13 +33,13 @@ This roadmap starts from a plain question: **would we use this library ourselves
 | G6 | `reuse` needs a second `check` | A held claim (first or later) is committed only when the app calls `check` again after the hold ends. An app that skips that pays for SMS on every new-device verification. If the app doesn't call within about 96 hours (the verification record's TTL), the pending binding is lost and the next verification starts held again. |
 | G7 | Breaker misses ambiguous sends | The pumping breaker counts only successful `sms_code` starts. A send that failed after it may have gone out (timeout, reset, 5xx) is not counted. |
 | G8 | No proof of device-key possession | `device.keyHash` is a hash the app hands over. The library compares it but never checks that the device holds the key, so the app must verify a signature itself. |
-| G9 | Router state under concurrency | `start` and `check` read a record, change it and write it back. Parallel `check` calls exceeded the attempt limit (50 guesses instead of 5): fixed in #10 with the store's atomic `incr`. Other fields are last-writer-wins. |
+| G9 | Router state under concurrency | `start` and `check` read a record, change it and write it back. Parallel `check` calls exceeded the attempt limit (50 guesses instead of 5): fixed in #10 with the store's atomic `incr`. Two parallel correct checks can both run `finalize`, which can send the "reply NO" notice twice (found by Grok). Other fields are last-writer-wins. |
 
 ## Work items, in suggested order
 
 | ID | Gap | Item | Owner | Status |
 |---|---|---|---|---|
-| S1 | G9 | Atomic attempt claim in `check` | Claude | PR #10 |
+| S1 | G9 | Atomic attempt claim in `check`; then a claim on `finalize` | Claude | PR #10; follow-up proposed |
 | T1 | G5 | npm trusted publishing (OIDC) | Maintainer (npm side), Claude (workflow) | proposed, deadline-driven |
 | H1 | G5, G6 | 0.3.2 hardening: R4, the `package.json` export, the "reply NO" veto covering every held claim, a TTL for the provisional binding record | Grok (all of it), Claude (review) | proposed |
 | R5 | G1 | Live test of each built-in adapter, recorded in the docs | Maintainer (accounts), Claude (runs and fixes) | Twilio done |
@@ -72,7 +72,7 @@ This roadmap starts from a plain question: **would we use this library ourselves
   - Done when: tests cover timeout, reset, 5xx and unlabelled errors (counted) and 400, 401 and refused connections (not counted).
 - **`package.json` export:** add `"./package.json"` to `exports`.
 - **"Reply NO" veto:** today it vetoes only the latest held claim. It should veto every held claim on the number.
-- **Provisional binding TTL:** the `prov:` record is written with no TTL. Give it one, at least the hold length plus the grace.
+- **Provisional binding TTL:** dropped (see R2). A TTL of hold plus grace would lose a first claim that the app never re-checks. The number would then fall back to a weak first claim, and new-binding and no-downgrade would no longer apply. Committed `bind:` records have no TTL either.
 - **Order with R2:** R2 replaces the `prov:` record with the `pending:` record. H1 lands first as a small, releasable fix; R2 then keeps its veto and TTL behaviour and moves it onto the new record.
 
 ### R5. Live tests (G1)
@@ -90,18 +90,20 @@ This roadmap starts from a plain question: **would we use this library ourselves
   - A missing or 0 TTL means no expiry, as in `MemoryStore`.
   - The store conformance kit runs against real Redis and Postgres in CI.
 - With S1, the only concurrency guarantee the router needs from a store is an atomic `incr`. The docs say so.
+- **Follow-up, a claim on `finalize`:** `finalize` claims `fin:<id>` with `incr` first. Only the first caller writes the pending binding and sends the notice. A later caller returns the saved result and has no side effects. Done when 10 parallel correct checks send one notice. It is kept out of #10 so that the attempt fix can ship as 0.3.2 on its own.
 
 ### R2. Commit a held claim at `holdUntil` (G6)
 The first draft ("`start` commits when the owner verification's hold has ended") would not work. The owner record expires after about 96 hours, and the provisional record has neither `holdUntil` nor a TTL. The redesign:
 - **One pending record per app and number,** `pending:<appId>:<phoneHash>`, written for **every** held claim. A first claim today uses `prov:`, and a new device on a bound number keeps its binding only in `rec.pendingBinding`.
-- The record holds the binding, `ownerId`, `holdUntil` and `vetoed`, with a TTL of `holdUntil` plus a grace.
+- The record holds the binding, `ownerId`, `holdUntil` and `vetoed`. It has **no TTL**, like `bind:`. If it expired before anyone called `start` or `check`, the number would lose more than `reuse`: it would lose new-binding and no-downgrade too (found by Grok). The record is bounded anyway: there is one per number, and the next `start`, `check` or veto on the number commits or deletes it.
 - **`start` and `check` commit it** when `now >= holdUntil` and it was not vetoed. They then delete it.
+- **The commit keeps `lastVerifiedAt`** from the verification itself. It never uses the commit time, so the 30-day reuse window starts when the device was verified. Today `refreshHold` writes `lastVerifiedAt: now`, which restarts the window with no new proof (found by Grok). R2 fixes that path as well.
 - **Rules kept:**
   - A held claim never enables `reuse` before `holdUntil`.
   - A veto deletes the pending record.
   - A veto can't arrive after `holdUntil`, because the `veto:` key expires then.
   - Verifying again doesn't bypass a hold.
-- Done when: "verify, wait 25 h, start with the same device" returns `reuse` without a second `check`, for a first claim and for a new device on a bound number. The invariant tests still pass, and the README cost section is simplified.
+- Done when: "verify, wait 25 h, start with the same device" returns `reuse` without a second `check`, for a first claim and for a new device on a bound number. A binding committed 29 days after the verification gets `reuse` for only 1 more day. The invariant tests still pass, and the README cost section is simplified.
 
 ### D1. Proof of device-key possession (G8), design only
 - Problem: `device.keyHash` is trusted as given, so the library can't tell a real device key from a copied hash.
