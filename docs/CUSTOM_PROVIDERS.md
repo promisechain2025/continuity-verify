@@ -2,7 +2,7 @@
 
 **You choose the provider.** Continuity decides *what to ask for* (which proof, how long a hold lasts, what the user may do meanwhile). **You decide who delivers it**: a built-in adapter, several of them mixed, or a `Provider` you write in an afternoon. A provider only moves a code or a message; it never decides anything about the user.
 
-Status: pre-release (0.2.0). The built-in adapters and their honest status are in [section 9](#9-built-in-adapters-and-their-status).
+Status: pre-release (0.3.0). The built-in adapters and their honest status are in [section 9](#9-built-in-adapters-and-their-status).
 
 ## 1. What a provider is
 
