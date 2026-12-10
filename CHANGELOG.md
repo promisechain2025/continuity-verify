@@ -4,6 +4,10 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09 (pre-release)
+
+Released as **0.4.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). See *Upgrading from 0.3* below.
+
 ### Changed
 - **Sinch Verification: the start request now sets how long the code is valid.** `sinchVerification({ expiry })` sends `smsOptions: { expiry: "HH:MM:SS" }` on every start. Default 10 minutes (`"00:10:00"`); accepts `HH:MM:SS` or whole minutes, 30 seconds to 1 hour. Without it, a live test on 2026-12-09 saw Sinch mark the verification "Expired" about 20 seconds after start, so real codes were refused.
 - **`next.length` now comes from the provider when it knows the code length.** `ProviderStartResult` has an optional `codeLength`. Sinch reports 4 (its default SMS code is 4 digits; configurable with `sinchVerification({ codeLength })`), Vonage and Africa's Talking report their `codeLength`, and Twilio reports the configured `codeLength` or the `code_length` of the service it finds by name. Otherwise the hint stays `policy.codeLength` (6). The provider conformance kit accepts the new key. Sinch ends a verification after one wrong code (40003, then status `FAIL`); the adapter notes say the app should start a new verification.
@@ -12,8 +16,6 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 - **Easier for AI assistants and search engines to find and describe correctly.** Added `llms.txt` (repo root, and shipped in the npm package) and `llms-full.txt` with a condensed API; [`docs/AI_AGENT_GUIDE.md`](docs/AI_AGENT_GUIDE.md), a short guide to paste into an AI coding agent's instructions; [`docs/COMPARISON.md`](docs/COMPARISON.md), an honest comparison with SMS OTP / Twilio Verify, passkeys/WebAuthn and TOTP apps; and tiny runnable examples for Express, Next.js route handlers and Fastify under [`examples/`](examples). Both READMEs gain a "What problem does this solve, and when to use it" section near the top, linking these files.
 - **package.json:** sharper `description` and more keywords (for example `sms-otp-alternative`, `2fa`, `account-takeover`, `twilio-verify-alternative`, `sinch`, `vonage`). `homepage`, `repository` and `bugs` were already set.
 - **Provider status labels in both READMEs (the package README is the npm page) and the docs.** The "mock-tested only" wording is replaced by per-provider labels: Twilio Verify stays **live-verified once (2026-12-08, trial)**; Sinch Verification is **live-verified (2026-12-09)** (end to end through the router to a real US number; a wrong code ends a Sinch verification, and the default code expiry sent to Sinch is 10 minutes); Vonage Verify is **contract- and conformance-tested; live test pending**; Africa's Talking is **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**.
-
-Planned as **0.4.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). See *Upgrading from 0.3* below.
 
 ### Breaking
 - **Providers need an explicit `mode`.** `new Continuity({ providers: [...] })` with no `mode` now throws `INVALID_CONFIG`, for plain provider configs too (`{ name: "twilio", ... }`), which used to run the simulator where `000000` verifies any number. Pass `mode: "sandbox"` to test and `mode: "live"` in production. With no providers, no `mode` is still the sandbox.
