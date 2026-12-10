@@ -255,9 +255,9 @@ Limits, stated plainly:
 - **Retries on `start`** (default 1) happen only when the request never reached Twilio (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on a 429 without a per-number code. A timeout, reset or 5xx is not retried, because Twilio may have sent the SMS. Looking up the Verify service sends no SMS, so it is also retried on timeouts and 5xx; creating one is never retried, so a lost response can't create two services. A 429 with `60202`, `60203` or `60212` (too many concurrent requests for one number) is final and not retried. `check` is not retried on network errors, because the code may already have been approved.
 - Twilio Verify's own limits apply (for example 5 sends per number per 10 minutes). The router's pumping breaker counts only the library's own `sms_code` starts.
 
-### 8c. Vonage Verify v2 adapter (mock-tested only, not live-verified)
+### 8c. Vonage Verify v2 adapter (contract- and conformance-tested; live test pending)
 
-`vonageVerify({ apiKey, apiSecret, brand?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through Vonage Verify v2 (`POST https://api.nexmo.com/v2/verify` with a single `sms` channel in the workflow, then `POST /v2/verify/{request_id}` with the code; HTTP Basic auth). Vonage generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developer.vonage.com/en/api/verify.v2> and <https://developer.vonage.com/en/api-errors>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
+`vonageVerify({ apiKey, apiSecret, brand?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through Vonage Verify v2 (`POST https://api.nexmo.com/v2/verify` with a single `sms` channel in the workflow, then `POST /v2/verify/{request_id}` with the code; HTTP Basic auth). Vonage generates, sends and checks the code. **Status: contract- and conformance-tested; live test pending.** Docs used: <https://developer.vonage.com/en/api/verify.v2> and <https://developer.vonage.com/en/api-errors>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
 
 | Vonage answer | Library error |
 |---|---|
@@ -270,9 +270,9 @@ Limits, stated plainly:
 
 Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, WhatsApp and voice workflows are not used. The adapter has not seen Vonage's real answer for an invalid number (it reads the `to` hint from the problem body); report any difference.
 
-### 8d. Sinch Verification adapter, SMS (mock-tested only, not live-verified)
+### 8d. Sinch Verification adapter, SMS (live-verified 2026-12-09)
 
-`sinchVerification({ applicationKey, applicationSecret, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: mock-tested only.** Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
+`sinchVerification({ applicationKey, applicationSecret, expiry?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: live-verified (2026-12-09)**: end to end through the router to a real US number, with the 10-minute `expiry` below; start and report both succeeded and the check returned `verified: true`. Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
 
 | Sinch answer | Library error |
 |---|---|
@@ -284,6 +284,14 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 | check: status `ERROR` | `PROVIDER_ERROR` |
 
 **Basic authentication only.** Sinch recommends application-signed requests for production; they are not implemented, and an app whose minimum authentication level is "signed" will be refused (`PROVIDER_ERROR`). No `sendNotice`, no SIM lookup, no callbacks.
+
+**Code validity (`expiry`).** Every start sends `smsOptions: { expiry }`, default `"00:10:00"` (10 minutes). Pass `HH:MM:SS` or whole minutes, from 30 seconds to 1 hour; anything else throws `INVALID_CONFIG`. Without it, a live test on 2026-12-09 saw Sinch use a very short default and mark the verification "Expired" about 20 seconds after start.
+
+**Code length hint.** Sinch's default SMS code is 4 digits, so `start` answers `next: { type: "enter_code", length: 4 }`. Set `codeLength` if your Sinch app sends another length. Providers can report it through the optional `codeLength` of their start result; Vonage and Africa's Talking report their `codeLength`, and Twilio the `codeLength` you configure or the `code_length` of the service it finds by name. Without a report, the hint is `policy.codeLength` (6).
+
+**One wrong code ends a Sinch verification.** In the live test a wrong code got error 40003 and Sinch then marked the verification `FAIL`, so the right code sent afterwards was refused. The library counts it as one wrong attempt and leaves the verification open; start a new verification after a wrong Sinch code.
+
+**Regional hosts.** The start answer's `_links` may point to a regional host (for example `dc-euc1-std.verification.api.sinch.com`). The global host worked for the report in the live test, so the adapter does not follow the links.
 
 ### 8e. Your own provider, and the conformance kit
 

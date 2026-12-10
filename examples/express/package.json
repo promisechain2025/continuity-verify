@@ -1,0 +1,11 @@
+{
+  "name": "continuity-example-express",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "tsx server.ts", "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": {
+    "@promisechain/continuity": "file:../../packages/continuity",
+    "express": "^4.21.0"
+  },
+  "devDependencies": { "@types/express": "^4.17.21", "@types/node": "^22.20.7", "tsx": "^4.19.0", "typescript": "^5.6.0" }
+}

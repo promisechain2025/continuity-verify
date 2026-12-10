@@ -2,7 +2,7 @@
 
 **You choose the provider.** Continuity decides *what to ask for* (which proof, how long a hold lasts, what the user may do meanwhile). **You decide who delivers it**: a built-in adapter, several of them mixed, or a `Provider` you write in an afternoon. A provider only moves a code or a message; it never decides anything about the user.
 
-Status: pre-release (0.3.2). The built-in adapters and their honest status are in [section 9](#9-built-in-adapters-and-their-status).
+Status: pre-release (0.4.0). The built-in adapters and their honest status are in [section 9](#9-built-in-adapters-and-their-status).
 
 ## 1. What a provider is
 
@@ -245,10 +245,10 @@ No provider can: change a hold or a cap, write a binding, raise the strength of 
 | Adapter | Import | Methods | Status |
 |---|---|---|---|
 | Twilio Verify v2 | `twilioVerify()` | `sms_code` | **Live-verified once** (2026-12-08, 8:47 PM CT: one real SMS to the maintainer's phone through a Twilio trial account, check returned `verified: true`). Not load-tested. |
-| Vonage Verify v2 | `vonageVerify()` | `sms_code` | **Mock-tested only, not live-verified.** |
-| Sinch Verification (SMS) | `sinchVerification()` | `sms_code` | **Mock-tested only, not live-verified.** Basic auth only. |
-| Africa's Talking | `africastalking()` | `sms_code`, `mo_sms`, `missed_call` | **Mock-tested only, not live-verified.** |
+| Vonage Verify v2 | `vonageVerify()` | `sms_code` | **Contract- and conformance-tested; live test pending.** |
+| Sinch Verification (SMS) | `sinchVerification()` | `sms_code` | **Live-verified (2026-12-09)**, end to end through the router to a real US number. Basic auth only. |
+| Africa's Talking | `africastalking()` | `sms_code`, `mo_sms`, `missed_call` | **Tested against mocked AT responses and the provider conformance kit; not live-tested**, because AT delivers only to African numbers. |
 | Sandbox fakes | `fakeSms()` and others | all | Sandbox only; nothing is sent. |
 | MessageBird / Bird | not included | | The old MessageBird Verify API (`rest.messagebird.com`) works only for existing MessageBird accounts; new accounts on bird.com use a different Bird API with its own keys. Not shipped; a Bird adapter would be a new, separate adapter. See the CHANGELOG. |
 
-"Mock-tested" means the request shapes, the success path and every mapped error are tested against recorded-style fake responses written from the vendor's public API documentation. It does **not** prove the vendor's real answers match: report any difference you meet.
+"Contract- and conformance-tested" (earlier called "mock-tested") means the request shapes, the success path and every mapped error are tested against recorded-style fake responses written from the vendor's public API documentation. It does **not** prove the vendor's real answers match: report any difference you meet.

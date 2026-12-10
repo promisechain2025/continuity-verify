@@ -1,0 +1,72 @@
+# Continuity (@promisechain/continuity): condensed API
+
+> TypeScript server library for Node.js 20+, zero runtime dependencies, pre-release, Apache-2.0. Phone verification with SMS as the last resort and security holds on by default. Same two calls as Twilio Verify: `start`, then `check`. Continuity proves device ownership, not SIM ownership. The library reports `hold` and `riskCaps`; your app enforces them.
+
+## Install
+
+```
+npm install @promisechain/continuity
+```
+
+## Calls
+
+| Call | Purpose |
+|---|---|
+| `new Continuity({ providers?, policy?, store?, mode?, clock?, hmacKey? })` | Creates the router. Sandbox when no providers are given. With providers, `mode` is required. Live needs `mode: "live"`, an `hmacKey` of 32+ bytes, a shared `store` with `persistent: true` and an atomic `incr`, and real provider objects. |
+| `v.start(phone, { appId?, context?, device?, exclude? })` | Chooses and starts a proof for an E.164 number. `context`: `{ purpose: "signup" \| "new_device" \| "step_up", accountId?, strongestFactor?, valueBearing? }`. `purpose: "recovery"` throws `RECOVERY_NOT_SUPPORTED`. `device.keyHash`: SHA-256 of a device public key your server verified. |
+| `v.check(id, { code?, token?, deviceKeyHash?, existingDeviceApproved?, existingDeviceRejected? })` | Confirms the proof. Called again later, reports whether a hold has ended. The bound device's key plus `existingDeviceApproved` clears a hold early; with `existingDeviceRejected` it vetoes the claim. |
+| `v.webhook({ provider, headers, body, url?, remoteIp? })` | Inbound WhatsApp, MO-SMS, missed call, delivery report or a "NO" reply. |
+| `v.on(event, handler)` | `hold.started`, `hold.cleared`, `veto.received`, `breaker.tripped`. Numbers in events are HMACs. |
+
+## Results
+
+`start` returns `{ id, method, next, expiresAt, attemptsLeft }`.
+
+- `method`: `reuse`, `carrier_silent`, `whatsapp_reverse`, `whatsapp_code`, `mo_sms`, `missed_call`, `flash_call`, `sms_code`.
+- `next`: `{ type: "none" }`, `{ type: "enter_code", length }`, `{ type: "open_link", url }`, `{ type: "call_number", number }`, `{ type: "wait_silent" }`. `length` comes from the provider when it knows it (Sinch's default SMS code is 4 digits), otherwise from `policy.codeLength` (6).
+
+`check` returns `{ verified, pending?, vetoed?, method, simEpochStatus, hold, riskCaps, attemptsLeft }`.
+
+- `simEpochStatus`: `unchanged`, `changed`, `unknown`. `unknown` is not "safe".
+- `hold`: `{ active, reason, reasons, until, clearedBy }`. Reasons: `sim_changed`, `reuse_after_epoch`, `new_binding` (72 h); `device_unknown`, `weak_first_proof` (24 h).
+- `riskCaps`: `{ level: "normal" | "reduced" | "reversible_only", allowNewPayee, allowCredentialChange, dailyValue?, currency?, because }`.
+
+## Defaults
+
+- Ladder: reuse, carrier silent, reverse WhatsApp, WhatsApp code, MO-SMS, missed call, flash call, SMS code last. Only methods a configured provider offers are used.
+- Expiry 10 minutes; 5 checks per verification; 5 starts per number per hour; pumping budget 200 SMS per prefix per UTC day.
+- No downgrade; no silent fallback to a weaker method; sends are not retried after a timeout, reset or 5xx.
+
+## Providers (you choose)
+
+| Adapter | Methods | Status |
+|---|---|---|
+| `twilioVerify({ accountSid, authToken, verifySid? })` | `sms_code` | live-verified once (2026-12-08, trial) |
+| `sinchVerification({ applicationKey, applicationSecret, expiry?, codeLength? })` | `sms_code` | live-verified (2026-12-09); a wrong code ends a Sinch verification; default expiry sent to Sinch is 10 minutes |
+| `vonageVerify({ apiKey, apiSecret, brand?, codeLength? })` | `sms_code` | contract- and conformance-tested; live test pending |
+| `africastalking({ username, apiKey, sandbox, webhookAuth, ... })` | `sms_code`, `mo_sms`, `missed_call` | tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers |
+
+Your own provider: implement `Provider` (`name`, `methods`, `start`, `check`, optional `sendNotice`, `lookupSimSwap`, `parseWebhook`) and run `runProviderConformance` from `@promisechain/continuity/testing`.
+
+## Errors
+
+`ContinuityError` with `code`: `INVALID_PHONE`, `INVALID_CONFIG`, `INVALID_INPUT`, `NO_PROVIDER_FOR_ROUTE`, `DOWNGRADE_REFUSED`, `NOT_FOUND`, `EXPIRED`, `TOO_MANY_ATTEMPTS`, `PROOF_MISMATCH`, `RATE_LIMITED` (with `retryAfter`), `BREAKER_OPEN`, `RECOVERY_NOT_SUPPORTED`, `LOOKUP_UNAVAILABLE`, `PROVIDER_ERROR`.
+
+## Minimal example (sandbox)
+
+```ts
+import { Continuity } from "@promisechain/continuity";
+
+const v = new Continuity({ mode: "sandbox" });
+const s = await v.start("+254700000002", { appId: "myapp" });
+const r = await v.check(s.id, { code: "000000" }); // sandbox code
+// r.verified, r.hold, r.riskCaps
+```
+
+## More
+
+- [AI agent guide](https://github.com/promisechain2025/continuity-verify/blob/main/docs/AI_AGENT_GUIDE.md)
+- [Comparison](https://github.com/promisechain2025/continuity-verify/blob/main/docs/COMPARISON.md)
+- [Library API](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md)
+- [Custom providers](https://github.com/promisechain2025/continuity-verify/blob/main/docs/CUSTOM_PROVIDERS.md)
+- [Examples](https://github.com/promisechain2025/continuity-verify/tree/main/examples)

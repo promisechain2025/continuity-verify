@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "dom",
+      "es2022"
+    ],
+    "jsx": "preserve"
+  },
+  "include": [
+    "."
+  ]
+}

@@ -4,7 +4,32 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
-Planned as **0.4.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). See *Upgrading from 0.3* below.
+### Added
+- **Store adapters for live mode** (roadmap R1): `redisStore({ send, prefix? })` and `postgresStore(client, { table? })`. Both are duck-typed: you pass your own Redis or Postgres client, so the package keeps zero runtime dependencies.
+  - Both declare `persistent: true`.
+  - `incr` is atomic, with its expiry set on the first increment only: a Lua script in Redis, `INSERT ... ON CONFLICT DO UPDATE` in Postgres.
+  - TTLs use the database's clock. Both refuse a non-finite, non-positive or over-10-year TTL, and a key with NUL or a lone surrogate, with `INVALID_INPUT` before sending anything (a bad TTL used to leave a Redis counter with no expiry).
+  - Postgres stores values as JSON text, so the values every other store keeps (NUL, lone surrogates) work too; retries writes on serialization failures (REPEATABLE READ, SERIALIZABLE); and adds `createTable()` and a batched `purgeExpired()`.
+- **Store conformance kit:** `runStoreConformance(store, options)` in `@promisechain/continuity/testing`. It checks the `persistent` flag, JSON round-trip with Unicode edge cases, overwrite and delete, unusual keys, TTL expiry, that a set without a TTL clears an earlier one, atomic `incr` under concurrency, and that `incr` sets its TTL on the first increment only. With `peer` (a second instance), it also checks that data is shared and that `incr` is atomic across instances; without it, those checks are skipped.
+- The stores also use `INVALID_INPUT` for TTLs and keys they refuse.
+- Docs: durability settings (Redis AOF and `noeviction`; Postgres isolation and purging) and node-redis cluster clients.
+- CI runs both adapters against real Redis 7 and Postgres 16. The test clients need no npm database drivers: a small RESP client, and `psql`.
+
+### Changed
+- `formatConformanceReport` now starts with "Conformance for" (it also formats store reports).
+
+## [0.4.0] - 2026-12-09 (pre-release)
+
+Released as **0.4.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). See *Upgrading from 0.3* below.
+
+### Changed
+- **Sinch Verification: the start request now sets how long the code is valid.** `sinchVerification({ expiry })` sends `smsOptions: { expiry: "HH:MM:SS" }` on every start. Default 10 minutes (`"00:10:00"`); accepts `HH:MM:SS` or whole minutes, 30 seconds to 1 hour. Without it, a live test on 2026-12-09 saw Sinch mark the verification "Expired" about 20 seconds after start, so real codes were refused.
+- **`next.length` now comes from the provider when it knows the code length.** `ProviderStartResult` has an optional `codeLength`. Sinch reports 4 (its default SMS code is 4 digits; configurable with `sinchVerification({ codeLength })`), Vonage and Africa's Talking report their `codeLength`, and Twilio reports the configured `codeLength` or the `code_length` of the service it finds by name. Otherwise the hint stays `policy.codeLength` (6). The provider conformance kit accepts the new key. Sinch ends a verification after one wrong code (40003, then status `FAIL`); the adapter notes say the app should start a new verification.
+
+### Documentation
+- **Easier for AI assistants and search engines to find and describe correctly.** Added `llms.txt` (repo root, and shipped in the npm package) and `llms-full.txt` with a condensed API; [`docs/AI_AGENT_GUIDE.md`](docs/AI_AGENT_GUIDE.md), a short guide to paste into an AI coding agent's instructions; [`docs/COMPARISON.md`](docs/COMPARISON.md), an honest comparison with SMS OTP / Twilio Verify, passkeys/WebAuthn and TOTP apps; and tiny runnable examples for Express, Next.js route handlers and Fastify under [`examples/`](examples). Both READMEs gain a "What problem does this solve, and when to use it" section near the top, linking these files.
+- **package.json:** sharper `description` and more keywords (for example `sms-otp-alternative`, `2fa`, `account-takeover`, `twilio-verify-alternative`, `sinch`, `vonage`). `homepage`, `repository` and `bugs` were already set.
+- **Provider status labels in both READMEs (the package README is the npm page) and the docs.** The "mock-tested only" wording is replaced by per-provider labels: Twilio Verify stays **live-verified once (2026-12-08, trial)**; Sinch Verification is **live-verified (2026-12-09)** (end to end through the router to a real US number; a wrong code ends a Sinch verification, and the default code expiry sent to Sinch is 10 minutes); Vonage Verify is **contract- and conformance-tested; live test pending**; Africa's Talking is **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**.
 
 ### Breaking
 - **Providers need an explicit `mode`.** `new Continuity({ providers: [...] })` with no `mode` now throws `INVALID_CONFIG`, for plain provider configs too (`{ name: "twilio", ... }`), which used to run the simulator where `000000` verifies any number. Pass `mode: "sandbox"` to test and `mode: "live"` in production. With no providers, no `mode` is still the sandbox.
@@ -21,20 +46,6 @@ Planned as **0.4.0**: it changes behaviour that callers can see, so it is not a 
 - **Missed-call `RATE_LIMITED` `retryAfter`** is now the length of the lock (expiry plus grace), not the expiry alone.
 - **Policy upper bounds.** `holdHours` and `epochHoldHours` at most 2,160 (90 days), `expiryMinutes` 1,440, `reuseMaxAgeDays` 365, `simChangeWindowHours` 8,760, `lookupCacheMinutes` 10,080, `maxAttempts` 100, `maxStartsPerNumberPerHour` 10,000, `codeLength` 12; larger values throw `INVALID_CONFIG`. Values far past these used to overflow store TTLs after an SMS had gone out.
 - **A check over the attempt limit no longer closes the verification.** It throws `TOO_MANY_ATTEMPTS`; the verification closes as failed once `maxAttempts` wrong answers have come back, so a parallel retry can't reject a right code that is still being checked.
-
-### Added
-- **Store adapters for live mode** (roadmap R1): `redisStore({ send, prefix? })` and `postgresStore(client, { table? })`. Both are duck-typed: you pass your own Redis or Postgres client, so the package keeps zero runtime dependencies.
-  - Both declare `persistent: true`.
-  - `incr` is atomic, with its expiry set on the first increment only: a Lua script in Redis, `INSERT ... ON CONFLICT DO UPDATE` in Postgres.
-  - TTLs use the database's clock. Both refuse a non-finite, non-positive or over-10-year TTL, and a key with NUL or a lone surrogate, with `INVALID_INPUT` before sending anything (a bad TTL used to leave a Redis counter with no expiry).
-  - Postgres stores values as JSON text, so the values every other store keeps (NUL, lone surrogates) work too; retries writes on serialization failures (REPEATABLE READ, SERIALIZABLE); and adds `createTable()` and a batched `purgeExpired()`.
-- **Store conformance kit:** `runStoreConformance(store, options)` in `@promisechain/continuity/testing`. It checks the `persistent` flag, JSON round-trip with Unicode edge cases, overwrite and delete, unusual keys, TTL expiry, that a set without a TTL clears an earlier one, atomic `incr` under concurrency, and that `incr` sets its TTL on the first increment only. With `peer` (a second instance), it also checks that data is shared and that `incr` is atomic across instances; without it, those checks are skipped.
-- The stores also use `INVALID_INPUT` for TTLs and keys they refuse.
-- Docs: durability settings (Redis AOF and `noeviction`; Postgres isolation and purging) and node-redis cluster clients.
-- CI runs both adapters against real Redis 7 and Postgres 16. The test clients need no npm database drivers: a small RESP client, and `psql`.
-
-### Changed
-- `formatConformanceReport` now starts with "Conformance for" (it also formats store reports).
 
 ### Security
 From two adversarial review rounds on 2026-12-09 (six reviewer agents and an external reviewer). Each fix has a regression test in `test/adversarial.test.ts` or `test/adversarial-r2.test.ts` that fails on the code before it. Affects 0.3.2 and earlier.

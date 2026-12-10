@@ -63,3 +63,26 @@ jobs:
         env:
           REDIS_URL: redis://127.0.0.1:6379
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+
+  examples:
+    name: examples (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [express, fastify, nextjs]
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.example }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: build the library the examples depend on
+        working-directory: packages/continuity
+        run: |
+          npm ci
+          npm run build
+      - run: npm ci
+      - run: npm run typecheck

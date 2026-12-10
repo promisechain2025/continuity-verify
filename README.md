@@ -2,7 +2,13 @@
 
 **Phone verification with SMS as the last resort, and the security holds on by default.**
 
-**Status: pre-release. Sandbox by default; Twilio Verify live-verified once, the other adapters mock-tested only. Published on npm as [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity).**
+**Status: pre-release. Sandbox by default. Twilio Verify: live-verified once (2026-12-08, trial). Sinch Verification: live-verified (2026-12-09). Vonage Verify: contract- and conformance-tested, live test pending. Africa's Talking: tested against mocked AT responses and the provider conformance kit, not live-tested because AT delivers only to African numbers. Published on npm as [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity).**
+
+## What problem does this solve, and when to use it
+
+Apps that verify phone numbers with an SMS code pay for an SMS every time, and the code alone says nothing about whether the SIM changed hands or whether a new device or another account is claiming a known number. **Continuity** (`@promisechain/continuity`) is a TypeScript server library for Node.js that keeps the same two calls as Twilio Verify, `start` and `check`, but makes SMS the last resort and returns a `hold` and `riskCaps` your app applies: after a SIM change reported by a lookup you supply, after a new device or account on a bound number, and after a weak first proof such as an SMS code. Use it for phone verification at signup, on a new device or at a risky step, when you want those protections on by default and want to choose or mix providers (Twilio Verify, Sinch Verification, Vonage Verify, Africa's Talking, or your own). With a device key your server has verified, it ties the number to that device, and a returning device can be verified again with nothing sent (`reuse`). Continuity proves device ownership, not SIM ownership. It is not a login system and not a recovery factor.
+
+For AI coding assistants: see [`llms.txt`](llms.txt) and the [AI agent guide](docs/AI_AGENT_GUIDE.md). Comparison with SMS OTP, passkeys and TOTP apps: [`docs/COMPARISON.md`](docs/COMPARISON.md). Runnable examples: [Express, Next.js, Fastify](examples).
 
 ## What it is
 
@@ -80,7 +86,7 @@ Verify the phone where it matters (signup, a new device, a risky step), not at e
 - **Add your provider:** follow [`docs/CUSTOM_PROVIDERS.md`](docs/CUSTOM_PROVIDERS.md) and run the conformance kit. Pull requests for new adapters are welcome.
 - **Report what you find:** live results from other providers and countries help most. Security issues go through [`SECURITY.md`](SECURITY.md).
 
-**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify is the only adapter tested against the real service; the others are mock-tested. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
+**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify (live-verified once, 2026-12-08, trial) and Sinch Verification (live-verified 2026-12-09) have been run against the real services. Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
 
 ## Install
 
@@ -98,10 +104,10 @@ git clone https://github.com/promisechain2025/continuity-verify.git
 cd continuity-verify/packages/continuity
 npm ci
 npm run build
-npm pack            # creates promisechain-continuity-0.3.2.tgz
+npm pack            # creates promisechain-continuity-0.4.0.tgz
 ```
 
-Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.3.2.tgz`. For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
+Then, in your app: `npm install /path/to/continuity-verify/packages/continuity/promisechain-continuity-0.4.0.tgz`. For local development you can instead point your app at the folder with `npm install /path/to/continuity-verify/packages/continuity`.
 
 </details>
 

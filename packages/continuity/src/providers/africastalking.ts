@@ -17,7 +17,8 @@ import type {
 
 /**
  * Africa's Talking adapter: the first real provider connection.
- * STATUS: mock-tested only, NOT live-verified. Pre-release.
+ * STATUS: tested against mocked AT responses and the provider conformance kit; not live-tested
+ * (AT delivers only to African numbers). Pre-release.
  *
  * Uses the public REST API with `fetch` only (no SDK). Endpoints and callback
  * fields follow developers.africastalking.com:
@@ -483,7 +484,7 @@ export function africastalking(cfg: AfricasTalkingConfig): AfricasTalkingProvide
           try {
             const sent = await postSms(req.phone, text);
             if (sent.messageId) await store.set(`at:code:${req.verificationId}`, { ...rec, messageId: sent.messageId }, ttlMinutes * 60_000);
-            return sent.messageId ? { ref: sent.messageId } : {};
+            return sent.messageId ? { ref: sent.messageId, codeLength } : { codeLength };
           } catch (e) {
             // The router saves nothing and returns no verification id when start throws,
             // so a kept code could never be checked: drop it. If AT did send the SMS

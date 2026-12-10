@@ -198,6 +198,7 @@ describe("docs/CUSTOM_PROVIDERS.md examples", () => {
     expect(md).toMatch(/\*\*You choose the provider\.\*\*/);
     expect(md).toMatch(/All safety decisions stay in the router/);
     expect(md).toMatch(/Live-verified once/);
-    expect(md).toMatch(/Mock-tested only, not live-verified/);
+    expect(md).toMatch(/live test pending/);
+    expect(md).not.toMatch(/Mock-tested only/);
   });
 });

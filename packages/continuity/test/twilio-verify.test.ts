@@ -358,6 +358,17 @@ describe("twilioVerify through the router (live mode, mocked Twilio)", () => {
     return { v, clock };
   }
 
+  it("next.length: configured codeLength, else the service's code_length when found by name, else policy.codeLength", async () => {
+    const services = (len: number) => json(200, { services: [{ sid: SVC, friendly_name: "Continuity", code_length: len }], meta: {} });
+    const a = mockFetch([verification()]);
+    expect((await live(a.fn, { codeLength: 4 }).v.start(US, { appId: "demo" })).next).toEqual({ type: "enter_code", length: 4 });
+    const b = mockFetch([services(5), verification()]);
+    expect((await live(b.fn, { verifySid: undefined }).v.start(US, { appId: "demo" })).next).toEqual({ type: "enter_code", length: 5 });
+    const c = mockFetch([verification()]);
+    expect((await live(c.fn).v.start(US, { appId: "demo" })).next).toEqual({ type: "enter_code", length: 6 });
+    expect(() => twilioVerify(cfg(c.fn, { codeLength: 11 }))).toThrow(/codeLength/);
+  });
+
   it("start sends via Twilio, check verifies, and the weak-proof hold applies with no extra SMS", async () => {
     const m = mockFetch([verification(), check("approved")]);
     const { v } = live(m.fn);

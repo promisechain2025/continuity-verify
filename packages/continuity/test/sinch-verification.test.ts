@@ -40,14 +40,14 @@ describe("sinchVerification: config", () => {
 describe("sinchVerification: start", () => {
   it("POSTs identity and method sms with Basic auth (and Accept-Language when set)", async () => {
     const m = mockFetch([started(), started()]);
-    await expect(sinchVerification(cfg(m.fn)).start!(startReq)).resolves.toEqual({ ref: VID });
+    await expect(sinchVerification(cfg(m.fn)).start!(startReq)).resolves.toEqual({ ref: VID, codeLength: 4 });
     const c = m.calls[0]!;
     expect(c.method).toBe("POST");
     expect(c.url).toBe(`${SINCH_VERIFICATION_BASE_URL}/verifications`);
     expect(c.url).toBe("https://verification.api.sinch.com/verification/v1/verifications");
     expect(c.headers.Authorization).toBe(`Basic ${Buffer.from(`${KEY}:${SECRET}`).toString("base64")}`);
     expect(c.headers["Accept-Language"]).toBeUndefined();
-    expect(c.json).toEqual({ identity: { type: "number", endpoint: US }, method: "sms" });
+    expect(c.json).toEqual({ identity: { type: "number", endpoint: US }, method: "sms", smsOptions: { expiry: "00:10:00" } });
     await sinchVerification(cfg(m.fn, { locale: "es-ES" })).start!(startReq);
     expect(m.calls[1]!.headers["Accept-Language"]).toBe("es-ES");
   });
@@ -100,7 +100,7 @@ describe("sinchVerification: start", () => {
 
   it("a send is retried only on a refused connection, never a 5xx, reset or 4xx; maxRetries 0 never retries", async () => {
     const a = mockFetch([Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }), started()]);
-    await expect(sinchVerification(cfg(a.fn)).start!(startReq)).resolves.toEqual({ ref: VID });
+    await expect(sinchVerification(cfg(a.fn)).start!(startReq)).resolves.toEqual({ ref: VID, codeLength: 4 });
     expect(a.calls).toHaveLength(2);
     const five = mockFetch([err(503, 50300), started()]);
     await expect(sinchVerification(cfg(five.fn)).start!(startReq)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
@@ -111,6 +111,51 @@ describe("sinchVerification: start", () => {
     const c = mockFetch([new Error("reset"), started()]);
     await expect(sinchVerification(cfg(c.fn, { maxRetries: 0 })).start!(startReq)).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
     expect(c.calls).toHaveLength(1);
+  });
+});
+
+describe("sinchVerification: expiry (smsOptions.expiry)", () => {
+  const body = (m: ReturnType<typeof mockFetch>) => m.calls[0]!.json as { smsOptions?: { expiry?: string } };
+
+  it("always sends an expiry, 10 minutes by default", async () => {
+    const m = mockFetch([started()]);
+    await sinchVerification(cfg(m.fn)).start!(startReq);
+    expect(body(m).smsOptions).toEqual({ expiry: "00:10:00" });
+  });
+
+  it("accepts HH:MM:SS strings and whole minutes", async () => {
+    for (const [expiry, sent] of [["00:05:30", "00:05:30"], ["00:00:30", "00:00:30"], ["01:00:00", "01:00:00"], [5, "00:05:00"], [60, "01:00:00"]] as const) {
+      const m = mockFetch([started()]);
+      await sinchVerification(cfg(m.fn, { expiry })).start!(startReq);
+      expect(body(m).smsOptions).toEqual({ expiry: sent });
+    }
+  });
+
+  it("refuses values that are not HH:MM:SS or whole minutes, and values outside 30 seconds to 1 hour", async () => {
+    const f = mockFetch([]).fn;
+    for (const expiry of ["10:00", "0:10:00", "00:60:00", "00:10:60", "00:00:29", "01:00:01", "abc", "", 0, 0.5, 61, -5, Number.NaN, null]) {
+      expect(() => sinchVerification(cfg(f, { expiry: expiry as never }))).toThrow(/expiry/);
+    }
+  });
+});
+
+describe("sinchVerification: code length hint", () => {
+  it("reports 4 digits by default, or the configured length", async () => {
+    const m = mockFetch([started(), started()]);
+    await expect(sinchVerification(cfg(m.fn)).start!(startReq)).resolves.toMatchObject({ codeLength: 4 });
+    await expect(sinchVerification(cfg(m.fn, { codeLength: 6 })).start!(startReq)).resolves.toMatchObject({ codeLength: 6 });
+    const f = mockFetch([]).fn;
+    for (const codeLength of [3, 11, 4.5, Number.NaN]) {
+      expect(() => sinchVerification(cfg(f, { codeLength }))).toThrow(/codeLength/);
+    }
+  });
+
+  it("the router shows next.length 4 for Sinch, and policy.codeLength when a provider reports nothing", async () => {
+    const m = mockFetch([started()]);
+    const clock = createTestClock();
+    const v = new Continuity({ mode: "live", providers: [sinchVerification(cfg(m.fn))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
+    const s = await v.start(US, { appId: "demo", context: { purpose: "signup" } });
+    expect(s.next).toEqual({ type: "enter_code", length: 4 });
   });
 });
 
@@ -175,5 +220,17 @@ describe("sinchVerification through the router (live mode, mocked Sinch)", () =>
     expect(r.verified).toBe(true);
     expect(r.hold).toMatchObject({ active: true, reason: "weak_first_proof" });
     expect(m.calls).toHaveLength(2);
+  });
+
+  it("a wrong code then FAIL: the wrong code is refused, and the right code afterwards is refused too (Sinch ends the verification)", async () => {
+    const m = mockFetch([started(), err(400, 40003, "Invalid identity or code."), report("FAIL")]);
+    const clock = createTestClock();
+    const v = new Continuity({ mode: "live", providers: [sinchVerification(cfg(m.fn))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
+    const s = await v.start(US, { appId: "demo", context: { purpose: "signup" } });
+    expect((await v.check(s.id, { code: "000000" })).verified).toBe(false);
+    const r = await v.check(s.id, { code: "1234" });
+    expect(r.verified).toBe(false);
+    expect(r.attemptsLeft).toBe(3);
+    expect(m.calls.map((c) => c.method)).toEqual(["POST", "PUT", "PUT"]);
   });
 });

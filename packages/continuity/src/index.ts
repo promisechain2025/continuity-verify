@@ -52,6 +52,7 @@ export {
 } from "./providers/vonage-verify.js";
 export {
   sinchVerification,
+  SINCH_DEFAULT_EXPIRY,
   SINCH_VERIFICATION_BASE_URL,
   type SinchVerificationConfig,
   type SinchVerificationProvider,
