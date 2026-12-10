@@ -4,6 +4,12 @@ Phone verification with **SMS as the last resort** and the security holds on by 
 
 **Status:** pre-release, Apache-2.0. Available on npm: [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity). Sandbox is the default: fake providers, nothing is sent and nothing is charged. Live mode exists (persistent store and real providers required) but is not production-hardened. Built-in adapters: Twilio Verify is **live-verified once (2026-12-08, trial)** and Sinch Verification is **live-verified (2026-12-09)**. Vonage Verify is **contract- and conformance-tested; live test pending**. Africa's Talking is **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**. PhonePass and recovery are out of scope.
 
+## What problem does this solve, and when to use it
+
+Apps that verify phone numbers with an SMS code pay for an SMS every time, and the code alone says nothing about whether the SIM changed hands or whether a new device or another account is claiming a known number. **Continuity** (`@promisechain/continuity`) is a TypeScript server library for Node.js that keeps the same two calls as Twilio Verify, `start` and `check`, but makes SMS the last resort and returns a `hold` and `riskCaps` your app applies: after a SIM change reported by a lookup you supply, after a new device or account on a bound number, and after a weak first proof such as an SMS code. Use it for phone verification at signup, on a new device or at a risky step, when you want those protections on by default and want to choose or mix providers (Twilio Verify, Sinch Verification, Vonage Verify, Africa's Talking, or your own). With a device key your server has verified, it ties the number to that device, and a returning device can be verified again with nothing sent (`reuse`). Continuity proves device ownership, not SIM ownership. It is not a login system and not a recovery factor.
+
+For AI coding assistants: see [`llms.txt`](https://github.com/promisechain2025/continuity-verify/blob/main/llms.txt) and the [AI agent guide](https://github.com/promisechain2025/continuity-verify/blob/main/docs/AI_AGENT_GUIDE.md). Comparison with SMS OTP, passkeys and TOTP apps: [`docs/COMPARISON.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/COMPARISON.md). Runnable examples: [Express, Next.js, Fastify](https://github.com/promisechain2025/continuity-verify/tree/main/examples).
+
 ## Install
 
 ```

@@ -1,0 +1,36 @@
+# Continuity (@promisechain/continuity)
+
+> Continuity is a small TypeScript server library for Node.js 20+ that verifies a phone number with SMS as the last resort, and adds security holds on by default. It has the same two calls as Twilio Verify, `start` then `check`. Behind them it picks the cheapest adequate proof from the providers you configure, can skip sending anything when the same device comes back (`reuse`), and returns a `hold` and `riskCaps` that your app applies: after a SIM change reported by a lookup you supply, after a new device or account on a known number, and after a weak first proof such as an SMS code. When your server passes a device key it has verified, Continuity ties the number to that device. Continuity proves device ownership, not SIM ownership. It reports risk; your app enforces it.
+
+Key facts:
+
+- Pre-release, Apache-2.0, zero runtime dependencies. Sandbox is the default (fake providers, nothing is sent, nothing is charged). Live mode needs `mode: "live"`, a persistent store, an `hmacKey` of at least 32 bytes and real providers.
+- You choose the provider. Built-in adapters: Twilio Verify, Vonage Verify, Sinch Verification, Africa's Talking; or write your own `Provider` (about 40 lines) and run the conformance kit.
+- Testing status: Twilio Verify is live-verified once (2026-12-08, trial). Sinch Verification is live-verified (2026-12-09). Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the conformance kit; not live-tested, because AT delivers only to African numbers.
+- Holds and caps: SIM-change hold 72 h, new-binding hold 72 h, weak-proof hold 24 h, device-unknown hold 24 h; no downgrade; pumping breaker; rate limits (5 starts per number per hour, 5 checks per verification, 10-minute expiry).
+- Not a login system and not a recovery factor: `purpose: "recovery"` is refused.
+
+## Start here
+
+- [Package README (npm page)](https://github.com/promisechain2025/continuity-verify/blob/main/packages/continuity/README.md): install, quickstart, security measures, defaults, provider status table
+- [AI agent guide](https://github.com/promisechain2025/continuity-verify/blob/main/docs/AI_AGENT_GUIDE.md): when to use it, a minimal correct integration, provider choice, common mistakes
+- [Comparison](https://github.com/promisechain2025/continuity-verify/blob/main/docs/COMPARISON.md): Continuity vs SMS OTP / Twilio Verify, passkeys/WebAuthn and TOTP apps
+
+## Reference
+
+- [Library API](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md): every option, result field, policy default and error code
+- [Custom providers](https://github.com/promisechain2025/continuity-verify/blob/main/docs/CUSTOM_PROVIDERS.md): the `Provider` contract and the conformance kit
+- [Design spec](https://github.com/promisechain2025/continuity-verify/blob/main/docs/DESIGN.md): why the holds and the ladder are shaped this way
+- [Roadmap](https://github.com/promisechain2025/continuity-verify/blob/main/docs/ROADMAP.md)
+- [Changelog](https://github.com/promisechain2025/continuity-verify/blob/main/CHANGELOG.md)
+
+## Examples
+
+- [Express](https://github.com/promisechain2025/continuity-verify/tree/main/examples/express)
+- [Next.js route handlers](https://github.com/promisechain2025/continuity-verify/tree/main/examples/nextjs)
+- [Fastify](https://github.com/promisechain2025/continuity-verify/tree/main/examples/fastify)
+
+## Optional
+
+- [Security policy](https://github.com/promisechain2025/continuity-verify/blob/main/SECURITY.md)
+- [npm package](https://www.npmjs.com/package/@promisechain/continuity)
