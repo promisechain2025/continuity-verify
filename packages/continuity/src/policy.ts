@@ -42,6 +42,15 @@ function validatePolicy(p: Policy) {
       throw new ContinuityError("INVALID_CONFIG", `policy.${k} must be zero or a positive number`);
     }
   }
+  // Upper bounds: store TTLs are derived from these, and values far past any sane setting
+  // overflow some stores' interval or integer types after an SMS has already gone out.
+  const max: Partial<Record<keyof Policy, number>> = {
+    holdHours: 24 * 90, epochHoldHours: 24 * 90, simChangeWindowHours: 24 * 365, lookupCacheMinutes: 60 * 24 * 7,
+    expiryMinutes: 60 * 24, maxAttempts: 100, maxStartsPerNumberPerHour: 10_000, reuseMaxAgeDays: 365, codeLength: 12,
+  };
+  for (const [k, m] of Object.entries(max) as Array<[keyof Policy, number]>) {
+    if ((p[k] as number) > m) throw new ContinuityError("INVALID_CONFIG", `policy.${k} must be at most ${m}`);
+  }
   if (!Number.isInteger(p.prefixDigits) || p.prefixDigits < 1 || p.prefixDigits > 14) {
     throw new ContinuityError("INVALID_CONFIG", "policy.prefixDigits must be an integer from 1 to 14");
   }
