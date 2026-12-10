@@ -235,6 +235,27 @@ const v = new Continuity({ mode: "live", providers: [twilio], store: myPersisten
 
 Sends the SMS code through Twilio Verify v2 and checks it with `VerificationCheck` (`fetch` only, no SDK). **Live-verified once (2026-12-08, trial account); otherwise tested against mocked responses.** A Twilio trial account can send only to verified numbers (otherwise `INVALID_PHONE`). Verify cannot send the "reply NO" notice, and this adapter has no SIM-swap lookup. Error mapping, helpers and limits: [`docs/LIBRARY_API.md` §8b](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
+## Stores for live mode
+
+Live mode refuses the in-memory store. Use one of the built-in adapters with the database client you already have (the package itself stays dependency-free):
+
+```ts
+import { postgresStore, redisStore } from "@promisechain/continuity";
+
+// Your existing clients (shown as declarations here).
+declare const redis: { call(command: string, ...args: string[]): Promise<unknown> }; // ioredis
+declare const pool: { query(text: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> }; // pg Pool
+
+const fromRedis = redisStore({ send: (args) => redis.call(args[0]!, ...args.slice(1)) }); // node-redis: (args) => client.sendCommand(args); see LIBRARY_API §8f for a cluster client
+
+const fromPostgres = postgresStore(pool, { table: "continuity_store" });
+await fromPostgres.createTable(); // once, at deploy time
+```
+
+Both declare `persistent: true`, keep the increment and its expiry atomic, refuse bad TTLs and keys before sending anything, and pass the store conformance kit (`runStoreConformance` in `@promisechain/continuity/testing`) against real Redis and Postgres in CI, with a second connection as a peer. Writing your own store? Run the same kit against it, and pass a second instance as `peer`: without one, the kit can't tell an `incr` that is atomic across servers from one that is atomic in one process only.
+
+**Durability is the database's.** Holds, vetoes and limits live in the store, so a store that loses data on restart or under memory pressure loses them too. On Redis, run with AOF (`appendonly yes`, `appendfsync everysec` or stricter) and `maxmemory-policy noeviction`. On Postgres, the default READ COMMITTED isolation is right (stricter levels work: serialization failures are retried), and run `purgeExpired()` on a schedule.
+
 ## Bring your own provider
 
 **You choose the provider.** The library decides which proof to ask for and how long a hold lasts; you decide who delivers the code: a built-in adapter, several mixed, or your own `Provider` (a plain object with `name`, `methods`, `start` and `check`).

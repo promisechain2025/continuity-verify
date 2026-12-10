@@ -31,6 +31,39 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  stores:
+    name: stores (real Redis and Postgres)
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: packages/continuity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/continuity/package-lock.json
+      - run: npm ci
+      # psql (preinstalled on ubuntu-latest) is the Postgres client for these tests: no npm database drivers.
+      - run: npx vitest run test/stores.test.ts
+        env:
+          REDIS_URL: redis://127.0.0.1:6379
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+
   examples:
     name: examples (${{ matrix.example }})
     runs-on: ubuntu-latest

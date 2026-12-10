@@ -1,5 +1,6 @@
 import { ContinuityError, type ErrorCode } from "./errors.js";
 import { CODE_METHODS, LADDER, type Method, type Provider, type ProviderStartResult } from "./types.js";
+import type { Store } from "./store.js";
 
 /**
  * Provider conformance kit: `import { runProviderConformance } from "@promisechain/continuity/testing"`.
@@ -300,6 +301,195 @@ export async function runProviderConformance(provider: Provider, opts: Conforman
   return finish(provider, results);
 }
 
+export interface StoreConformanceOptions {
+  /** Label for the report. Default "store". */
+  name?: string;
+  /** The TTL used by the expiry checks, in ms. Default 300. */
+  ttlMs?: number;
+  /** How long to wait for a TTL to pass, in ms. Default 900 (3 x ttlMs). Stores with coarse expiry need more. */
+  waitMs?: number;
+  /** Parallel `incr` calls in the atomicity check. Default 50. */
+  concurrency?: number;
+  /** Set false for a store meant for sandbox only. Default true: live mode needs `persistent: true`. */
+  expectPersistent?: boolean;
+  /**
+   * A second instance of the same store, on its own connection (as another server would have).
+   * With it, the kit checks that data written by one instance is read by the other and that
+   * concurrent `incr` calls split across both stay atomic. Without it those checks are skipped:
+   * a store that is atomic only inside one process (a mutex around GET then SET) would pass.
+   */
+  peer?: Store;
+  /** Checks to skip, by id, with the reason. */
+  skip?: Record<string, string>;
+}
+
+/**
+ * Store conformance kit: checks that a `Store` (yours or a built-in adapter) behaves the way the
+ * router relies on: JSON round-trip (Unicode edge cases included), overwrite and delete, TTL expiry,
+ * a set without a TTL clearing an earlier one, and an atomic `incr` whose TTL is set on the first
+ * increment only. Pass `peer` to also check sharing and atomicity across two instances. The
+ * `persistent` check only reads the flag: it can't tell whether data really survives a restart. It writes keys under a random `conformance:` prefix and
+ * deletes them at the end. Run it against a real but disposable database: it waits for TTLs to pass.
+ */
+export async function runStoreConformance(store: Store, opts: StoreConformanceOptions = {}): Promise<ConformanceReport> {
+  const results: ConformanceResult[] = [];
+  const ttl = opts.ttlMs ?? 300;
+  const wait = opts.waitMs ?? ttl * 3;
+  const n = opts.concurrency ?? 50;
+  const ns = `conformance:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}:`;
+  const used = new Set<string>();
+  const key = (s: string) => {
+    used.add(ns + s);
+    return ns + s;
+  };
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  const must = (cond: unknown, msg: string) => {
+    if (!cond) throw new Error(msg);
+  };
+  async function check(id: string, title: string, fn: () => Promise<void> | void): Promise<void> {
+    const reason = opts.skip?.[id];
+    if (reason !== undefined) {
+      results.push({ id, title, status: "skip", detail: `skipped: ${reason}` });
+      return;
+    }
+    try {
+      await fn();
+      results.push({ id, title, status: "pass" });
+    } catch (e) {
+      if (e instanceof Skip) {
+        results.push({ id, title, status: "skip", detail: `skipped: ${e.message}` });
+        return;
+      }
+      results.push({ id, title, status: "fail", detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  await check("store.shape", "get, set, del and incr are functions", () => {
+    for (const fn of ["get", "set", "del", "incr"] as const) must(typeof store?.[fn] === "function", `${fn} must be a function`);
+  });
+  await check("store.persistent", "declares persistent: true (required by live mode)", () => {
+    if (opts.expectPersistent === false) return;
+    must(store.persistent === true, "persistent must be true for a store used in live mode");
+  });
+  await check("store.roundtrip", "values come back as the same JSON (objects, arrays, strings, numbers, booleans, null)", async () => {
+    const value = { s: "it's \"q\" \\ ünï", n: 42.5, i: -7, b: true, z: null, a: [1, "two", { three: 3 }], o: { deep: { er: ["x"] } } };
+    await store.set(key("rt"), value);
+    must(deepEqual(await store.get(key("rt")), value), "the value read back differs from the value written");
+    for (const v of ["plain", 0, false, null, []] as const) {
+      await store.set(key("rt2"), v);
+      must(deepEqual(await store.get(key("rt2")), v), `${JSON.stringify(v)} did not round-trip`);
+    }
+  });
+  await check("store.unicode", "strings with NUL, lone surrogates, emoji and line separators round-trip", async () => {
+    for (const v of ["a\u0000b", "\ud800", "x\udc00y", "\u{1F680} caf\u00e9", "l\u2028m\u2029n", "\u202eRTL"]) {
+      await store.set(key("uni"), { v });
+      const back = (await store.get<{ v: string }>(key("uni")))?.v;
+      must(back === v, `${JSON.stringify(v)} came back as ${JSON.stringify(back)}`);
+    }
+  });
+  await check("store.missing", "a missing key reads as undefined", async () => {
+    must((await store.get(key("never-written"))) === undefined, "get of a missing key must return undefined");
+  });
+  await check("store.overwrite_and_del", "set overwrites; del removes; del of a missing key is fine", async () => {
+    await store.set(key("ow"), { v: 1 });
+    await store.set(key("ow"), { v: 2 });
+    must(deepEqual(await store.get(key("ow")), { v: 2 }), "set must overwrite");
+    await store.del(key("ow"));
+    must((await store.get(key("ow"))) === undefined, "del must remove the key");
+    await store.del(key("never-written-2"));
+  });
+  await check("store.keys", "keys with ':', '+', '/', spaces and non-ASCII work", async () => {
+    const odd = key("ver:+254712345678/x y:ü");
+    await store.set(odd, "ok");
+    must((await store.get(odd)) === "ok", "an unusual key did not round-trip");
+  });
+  await check("store.incr_sequence", "incr starts at 1 and counts up; get reads the count as a number", async () => {
+    const k = key("seq");
+    must((await store.incr(k, 60_000)) === 1, "first incr must return 1");
+    must((await store.incr(k, 60_000)) === 2, "second incr must return 2");
+    must((await store.get(k)) === 2, "get of a counter must return the number");
+  });
+  await check("store.incr_atomic", `${n} concurrent incr calls return each of 1..${n} exactly once`, async () => {
+    const k = key("atomic");
+    const got = await Promise.all(Array.from({ length: n }, () => store.incr(k, 60_000)));
+    const sorted = [...got].sort((a, b) => a - b);
+    must(sorted.every((v, i) => v === i + 1), `got ${JSON.stringify(sorted.slice(0, 10))}${n > 10 ? "..." : ""}; increments were lost or repeated`);
+  });
+
+  await check("store.shared", "a value written by one instance is read by the other (peer)", async () => {
+    if (!opts.peer) throw new Skip("no peer instance given (options.peer): sharing across instances not checked");
+    await store.set(key("shared"), { from: "a" });
+    must(deepEqual(await opts.peer.get(key("shared")), { from: "a" }), "the peer did not see the value: instances don't share data");
+    await opts.peer.del(key("shared"));
+    must((await store.get(key("shared"))) === undefined, "a delete on the peer was not seen");
+  });
+  await check("store.incr_atomic_peer", `${n} concurrent incr calls split across two instances return each of 1..${n} exactly once`, async () => {
+    if (!opts.peer) throw new Skip("no peer instance given (options.peer): atomicity across instances not checked");
+    const k = key("atomic-peer");
+    const peer = opts.peer;
+    const got = await Promise.all(Array.from({ length: n }, (_, i) => (i % 2 ? peer : store).incr(k, 60_000)));
+    const sorted = [...got].sort((a, b) => a - b);
+    must(sorted.every((v, i) => v === i + 1), `got ${JSON.stringify(sorted.slice(0, 10))}${n > 10 ? "..." : ""}; increments were lost or repeated across instances`);
+  });
+
+  // TTL checks share one wait.
+  const kTtl = key("ttl");
+  const kKeep = key("keep");
+  const kCnt = key("cnt");
+  const kCleared = key("cleared");
+  let ttlSetup: string | undefined;
+  try {
+    await store.set(kTtl, "short", ttl);
+    await store.set(kKeep, "kept");
+    await store.set(kCleared, "first", ttl);
+    await store.set(kCleared, "second"); // no TTL: must clear the first one's
+    await store.incr(kCnt, ttl);
+    await store.incr(kCnt, 3_600_000); // must NOT extend the expiry set by the first increment
+  } catch (e) {
+    ttlSetup = e instanceof Error ? e.message : String(e);
+  }
+  await check("store.ttl_present", "a value with a TTL is readable before it expires", async () => {
+    must(ttlSetup === undefined, `setup failed: ${ttlSetup}`);
+    must((await store.get(kTtl)) === "short", "the value was gone before its TTL");
+  });
+  await sleep(wait);
+  await check("store.ttl_expires", "a value is gone once its TTL has passed; one without a TTL stays", async () => {
+    must(ttlSetup === undefined, `setup failed: ${ttlSetup}`);
+    must((await store.get(kTtl)) === undefined, `the value was still there ${wait} ms after a ${ttl} ms TTL`);
+    must((await store.get(kKeep)) === "kept", "a value without a TTL disappeared");
+  });
+  await check("store.set_clears_ttl", "a set without a TTL replaces an earlier TTL (the value stays)", async () => {
+    must(ttlSetup === undefined, `setup failed: ${ttlSetup}`);
+    must((await store.get(kCleared)) === "second", "a value re-set without a TTL still expired with the old TTL");
+  });
+  await check("store.incr_ttl_first_only", "incr sets the TTL on the first increment only; after it expires the count restarts at 1", async () => {
+    must(ttlSetup === undefined, `setup failed: ${ttlSetup}`);
+    must((await store.get(kCnt)) === undefined, "the counter outlived the TTL of its first increment (a later incr extended it)");
+    must((await store.incr(kCnt, 60_000)) === 1, "after expiry, incr must restart at 1");
+  });
+
+  for (const k of used) {
+    try {
+      await store.del(k);
+    } catch {
+      // best effort cleanup
+    }
+  }
+  return { provider: opts.name ?? "store", passed: results.every((r) => r.status !== "fail"), results };
+}
+
+class Skip extends Error {}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a as object);
+  const kb = Object.keys(b as object);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
 /**
  * Like `runProviderConformance`, but throws one Error that lists every failed check. Handy inside a
  * test: `await assertProviderConformance(provider, opts)`.
@@ -315,7 +505,7 @@ export function formatConformanceReport(report: ConformanceReport): string {
   const mark = { pass: "PASS", fail: "FAIL", skip: "SKIP" } as const;
   const lines = report.results.map((r) => `${mark[r.status]}  ${r.id}: ${r.title}${r.detail ? `\n        ${r.detail}` : ""}`);
   const fails = report.results.filter((r) => r.status === "fail").length;
-  return `Provider conformance for "${report.provider}": ${fails === 0 ? "passed" : `${fails} check(s) failed`}\n${lines.join("\n")}`;
+  return `Conformance for "${report.provider}": ${fails === 0 ? "passed" : `${fails} check(s) failed`}\n${lines.join("\n")}`;
 }
 
 function finish(provider: Provider, results: ConformanceResult[]): ConformanceReport {
