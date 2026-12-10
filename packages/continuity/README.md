@@ -2,7 +2,7 @@
 
 Phone verification with **SMS as the last resort** and the security holds on by default: SIM-change holds, damage caps, no-downgrade, a pumping breaker and the roaming rule. Two calls, the same shape as Twilio Verify. Behaviour follows the design spec [`docs/DESIGN.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/DESIGN.md) and the API doc [`docs/LIBRARY_API.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md).
 
-**Status:** pre-release, Apache-2.0. Available on npm: [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity). Sandbox is the default: fake providers, nothing is sent and nothing is charged. Live mode exists (persistent store and real providers required) but is not production-hardened. Built-in adapters: Twilio Verify is **live-verified once**; Vonage Verify, Sinch Verification and Africa's Talking are **mock-tested only**. PhonePass and recovery are out of scope.
+**Status:** pre-release, Apache-2.0. Available on npm: [`@promisechain/continuity`](https://www.npmjs.com/package/@promisechain/continuity). Sandbox is the default: fake providers, nothing is sent and nothing is charged. Live mode exists (persistent store and real providers required) but is not production-hardened. Built-in adapters: Twilio Verify is **live-verified once (2026-12-08, trial)** and Sinch Verification is **live-verified (2026-12-09)**. Vonage Verify is **contract- and conformance-tested; live test pending**. Africa's Talking is **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**. PhonePass and recovery are out of scope.
 
 ## Install
 
@@ -138,7 +138,7 @@ const s = await v.start("+15551234567", {
 - **Add your provider:** follow [`docs/CUSTOM_PROVIDERS.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/CUSTOM_PROVIDERS.md) and run the conformance kit. Pull requests for new adapters are welcome.
 - **Report what you find:** live results from other providers and countries help most. Security issues go through [`SECURITY.md`](https://github.com/promisechain2025/continuity-verify/blob/main/SECURITY.md).
 
-**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify is the only adapter tested against the real service; the others are mock-tested. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
+**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify (live-verified once, 2026-12-08, trial) and Sinch Verification (live-verified 2026-12-09) have been run against the real services. Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
 
 
 ## The whole API
@@ -289,9 +289,9 @@ Full guide, with a 40-line in-house SMS gateway example: [`docs/CUSTOM_PROVIDERS
 | Adapter | Methods | Status |
 |---|---|---|
 | `twilioVerify()` (Twilio Verify v2) | `sms_code` | **live-verified once** (2026-12-08: one real SMS, `verified: true`, trial account) |
-| `vonageVerify()` (Vonage Verify v2) | `sms_code` | **mock-tested only, not live-verified** |
-| `sinchVerification()` (Sinch Verification, SMS) | `sms_code` | **mock-tested only, not live-verified** |
-| `africastalking()` | `sms_code`, `mo_sms`, `missed_call` | **mock-tested only, not live-verified** |
+| `vonageVerify()` (Vonage Verify v2) | `sms_code` | **contract- and conformance-tested; live test pending** |
+| `sinchVerification()` (Sinch Verification, SMS) | `sms_code` | **live-verified (2026-12-09)**: end to end through the router to a real US number. A wrong code ends a Sinch verification, so start a new one after a wrong code. The default code expiry sent to Sinch is now 10 minutes. |
+| `africastalking()` | `sms_code`, `mo_sms`, `missed_call` | **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers** |
 
 MessageBird is not included: its old Verify API serves only existing MessageBird accounts, and Bird (its rebrand) has a different API. See the CHANGELOG.
 

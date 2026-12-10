@@ -167,6 +167,11 @@ export interface ProviderStartResult {
   target?: string;
   /** Silent flows that already completed at start. */
   proved?: boolean;
+  /**
+   * Digits in the code this provider sent, when the provider knows it. The router reports it as
+   * `next.length` of `{ type: "enter_code" }`; without it the hint is `policy.codeLength`.
+   */
+  codeLength?: number;
 }
 
 export interface ProviderCheckRequest {

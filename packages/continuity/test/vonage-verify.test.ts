@@ -43,7 +43,7 @@ describe("vonageVerify: config", () => {
 describe("vonageVerify: start", () => {
   it("POSTs a JSON workflow with a single sms channel, Basic auth, and the number without +", async () => {
     const m = mockFetch([started()]);
-    await expect(vonageVerify(cfg(m.fn, { brand: "Acme", codeLength: 6, locale: "en-us" })).start!(startReq)).resolves.toEqual({ ref: REQ });
+    await expect(vonageVerify(cfg(m.fn, { brand: "Acme", codeLength: 6, locale: "en-us" })).start!(startReq)).resolves.toEqual({ ref: REQ, codeLength: 6 });
     const c = m.calls[0]!;
     expect(c.method).toBe("POST");
     expect(c.url).toBe(VONAGE_VERIFY_BASE_URL);
@@ -92,7 +92,7 @@ describe("vonageVerify: start", () => {
 
   it("a send is retried only on 429 or a refused connection, never a 5xx, reset, timeout or 4xx; maxRetries 0 never retries", async () => {
     const a = mockFetch([jsonRes(429, {}), Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }), started()]);
-    await expect(vonageVerify(cfg(a.fn, { maxRetries: 2 })).start!(startReq)).resolves.toEqual({ ref: REQ });
+    await expect(vonageVerify(cfg(a.fn, { maxRetries: 2 })).start!(startReq)).resolves.toEqual({ ref: REQ, codeLength: 6 });
     expect(a.calls).toHaveLength(3);
     for (const failure of [jsonRes(503, {}), new Error("reset"), Object.assign(new Error("t"), { name: "TimeoutError" })]) {
       const m = mockFetch([failure, started()]);
@@ -172,5 +172,13 @@ describe("vonageVerify through the router (live mode, mocked Vonage)", () => {
     expect(r.verified).toBe(true);
     expect(r.hold).toMatchObject({ active: true, reason: "weak_first_proof" });
     expect(m.calls).toHaveLength(2);
+  });
+
+  it("next.length is the code_length sent to Vonage", async () => {
+    const m = mockFetch([started(), started()]);
+    const clock = createTestClock();
+    const mk = (extra = {}) => new Continuity({ mode: "live", providers: [vonageVerify(cfg(m.fn, extra))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
+    expect((await mk().start(US, { appId: "demo" })).next).toEqual({ type: "enter_code", length: 6 });
+    expect((await mk({ codeLength: 4 }).start(US, { appId: "demo" })).next).toEqual({ type: "enter_code", length: 4 });
   });
 });

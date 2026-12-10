@@ -365,7 +365,7 @@ export class Continuity {
       }
       if (res.ref !== undefined) rec.ref = res.ref;
       if (res.proved) rec.status = "proved";
-      next = this.nextFor(choice.method, rec, res.target);
+      next = this.nextFor(choice.method, rec, res.target, res.codeLength);
       if (choice.method === "missed_call") {
         await this.store.set(`mc:${phoneHash}`, id, this.inFlightTtl(rec, now));
       }
@@ -1082,11 +1082,17 @@ export class Continuity {
     this.emit("breaker.tripped", { prefix, day });
   }
 
-  private nextFor(method: Method, rec: Verification, target?: string): Next {
+  private nextFor(method: Method, rec: Verification, target?: string, providerCodeLength?: number): Next {
     switch (method) {
       case "sms_code":
-      case "whatsapp_code":
-        return { type: "enter_code", length: this.policy.codeLength };
+      case "whatsapp_code": {
+        // A provider that knows the length of the code it sent (Sinch's default is 4 digits) wins over the policy.
+        const length =
+          Number.isInteger(providerCodeLength) && providerCodeLength! >= 1 && providerCodeLength! <= 15
+            ? providerCodeLength!
+            : this.policy.codeLength;
+        return { type: "enter_code", length };
+      }
       case "whatsapp_reverse":
         return {
           type: "open_link",

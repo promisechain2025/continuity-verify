@@ -44,6 +44,12 @@ export interface TwilioVerifyConfig {
   verifySid?: string;
   /** Friendly name used to find or create the service when `verifySid` is omitted. Default "Continuity". Must not contain personal data. */
   serviceName?: string;
+  /**
+   * Digits in the codes of your Verify service, reported as `next.length` of `{ type: "enter_code" }`. Hint only: it is not sent to Twilio.
+   * Default: the `code_length` Twilio reports when the adapter finds or creates the service by `serviceName`; with `verifySid`
+   * (no lookup) it falls back to `policy.codeLength` (6, Twilio's default too).
+   */
+  codeLength?: number;
   /** E.164 prefixes covered. Default: worldwide (Twilio decides what it can reach). */
   prefixes?: string[];
   /** Per-method cost in USD for least-cost routing. */
@@ -299,13 +305,22 @@ export function twilioVerify(cfg: TwilioVerifyConfig): TwilioVerifyProvider {
     maxRetries,
     backoffMs: cfg.retryBackoffMs,
   });
+  if (cfg.codeLength !== undefined && (!Number.isInteger(cfg.codeLength) || cfg.codeLength < 4 || cfg.codeLength > 10)) {
+    throw twilioError("INVALID_CONFIG", "codeLength must be an integer from 4 to 10");
+  }
   let serviceSid = cfg.verifySid;
+  let serviceCodeLength = cfg.codeLength;
   let resolving: Promise<string> | undefined;
 
   function resolveService(): Promise<string> {
     if (serviceSid) return Promise.resolve(serviceSid);
     resolving ??= ensureTwilioVerifyService(cfg, serviceName)
-      .then((s) => (serviceSid = s.sid))
+      .then((s) => {
+        if (serviceCodeLength === undefined && Number.isInteger(s.codeLength) && s.codeLength >= 4 && s.codeLength <= 10) {
+          serviceCodeLength = s.codeLength;
+        }
+        return (serviceSid = s.sid);
+      })
       .finally(() => {
         resolving = undefined;
       });
@@ -338,7 +353,7 @@ export function twilioVerify(cfg: TwilioVerifyConfig): TwilioVerifyProvider {
       if (status !== "pending" || typeof ref !== "string") {
         throw twilioError("PROVIDER_ERROR", `unexpected verification status "${typeof status === "string" ? status : "unknown"}"`);
       }
-      return { ref };
+      return { ref, ...(serviceCodeLength !== undefined ? { codeLength: serviceCodeLength } : {}) };
     },
 
     async check(req: ProviderCheckRequest): Promise<{ ok: boolean }> {

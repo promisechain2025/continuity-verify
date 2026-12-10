@@ -85,7 +85,7 @@ export interface ConformanceReport {
 }
 
 const KNOWN_METHODS = new Set<string>(LADDER as readonly string[]);
-const START_RESULT_KEYS = new Set(["ref", "target", "proved"]);
+const START_RESULT_KEYS = new Set(["ref", "target", "proved", "codeLength"]);
 
 /** Runs every check and returns the report. Never throws for a failed check. */
 export async function runProviderConformance(provider: Provider, opts: ConformanceOptions): Promise<ConformanceReport> {
@@ -163,10 +163,14 @@ export async function runProviderConformance(provider: Provider, opts: Conforman
     const res = await start({ phone, method, verificationId: id });
     const sent = opts.sends() - before;
     must(res !== null && typeof res === "object" && !Array.isArray(res), "start must return an object");
-    for (const k of Object.keys(res)) must(START_RESULT_KEYS.has(k), `start returned an unknown key "${k}" (allowed: ref, target, proved)`);
+    for (const k of Object.keys(res)) must(START_RESULT_KEYS.has(k), `start returned an unknown key "${k}" (allowed: ref, target, proved, codeLength)`);
     must(res.ref === undefined || (typeof res.ref === "string" && res.ref.length > 0), "ref must be a non-empty string when present");
     must(res.target === undefined || typeof res.target === "string", "target must be a string when present");
     must(res.proved === undefined || typeof res.proved === "boolean", "proved must be a boolean when present");
+    must(
+      res.codeLength === undefined || (Number.isInteger(res.codeLength) && res.codeLength >= 4 && res.codeLength <= 10),
+      "codeLength must be an integer from 4 to 10 when present",
+    );
     must(JSON.stringify(res) !== undefined && JSON.parse(JSON.stringify(res)) !== null, "the result must be JSON-serialisable (the router stores it)");
     must(sent === 1, `one start must send exactly one code, but ${sent} send request(s) reached the backend`);
     const code = handle.code();
