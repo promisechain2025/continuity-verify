@@ -31,8 +31,10 @@ Every item below is computed by the router and on by default. Your app applies t
 
 **Account takeover**
 - **SIM-change hold** (72 h, `reversible_only` caps) when a SIM-swap lookup reports the SIM changed after the number was bound. None of the built-in adapters has a lookup yet, so you supply one; without it `simEpochStatus` is `unknown` and caps stay `reduced`. A lookup error also means `unknown`, never `unchanged`.
-- **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early.
-- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, or after MO-SMS or a missed call that no lookup confirms, with a "reply NO" notice where the provider can send one. A NO reply vetoes the verification.
+- **New-binding hold** (72 h) when another account, a different device key, or a missing key shows up on a bound number. Only the device bound before can clear it early. A claim from a new or unknown device never inherits the bound account, and `reuse` with an `accountId` needs a binding of that account; the reuse window counts from the last phone proof, so reuse never renews itself.
+- **A provisional binding never relaxes a hold:** while a number's first binding is still held, any further claim on it, even from the same device, is held at least until the first hold ends and only waiting clears it. The first claim's device can't approve or reject it.
+- **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call), unless it is the bound device of the same account proving the number again. A code can be read out, a prefilled message or a call can be phished, and caller ID can be spoofed; a clean SIM lookup doesn't change that.
+- **"Reply NO" on every held claim:** each hold sends a notice where the provider can (Africa's Talking and the sandbox; with Twilio Verify, Vonage or Sinch, listen for `hold.started` and notify the user yourself), and a bare NO ("no", "nope", "not me") from the number vetoes every claim still held on it, in every app. Replies such as "No, it was me" don't. The device bound before a claim can also reject it while it is held (`existingDeviceRejected`). Clearing and vetoing are settled once: the first one wins.
 - **Device-unknown hold** (24 h) when a bound number is re-verified and the binding has no device key (the app never passed one). If the binding has a key and a verification leaves it out, that is a new binding (72 h).
 - **No downgrade:** an account never gets a weaker proof than its strongest one, and a typed code is never accepted in place of a reverse or silent proof.
 - **Damage caps** the app applies during a hold: no new payees, no credential changes, and a daily value limit.
@@ -40,8 +42,10 @@ Every item below is computed by the router and on by default. Your app applies t
 - **Roaming rule:** a network change abroad only lowers caps; inside the home country (a likely port) it is a hold.
 
 **Fraud and cost**
-- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows if one is configured (otherwise `start` throws `BREAKER_OPEN`). It limits how far SMS-pumping fraud can drain your budget. It counts sends that succeeded, so a send that failed ambiguously (timeout, reset, 5xx) is not counted.
+- **Pumping breaker:** at most 200 SMS per number prefix per day, then that prefix moves to inbound flows if one is configured (otherwise `start` throws `BREAKER_OPEN`). Each SMS, notices included, is reserved with the store's atomic `incr` **before** it is sent, so parallel starts can't overrun the budget. A send the provider refused outright (invalid number, its own rate limit) is refunded; any other failure keeps its reservation, since it may have gone out. The budget is per prefix: there is no global daily cap yet, so keep your own spend limit with the provider.
 - **Rate limits:** 5 starts per number per hour, 5 checks per verification, 10-minute expiry.
+- **Concurrency:** every limit the router relies on (attempts, starts per number, the breaker, one finalize per verification, the first claim on a number, one missed call in flight per number, clear-or-veto) is claimed with the store's atomic `incr`, which your store must implement atomically across instances. A finished verification is written once under its own key, so a late write from a parallel check can't hide it.
+- **Fails closed on configuration and input:** `mode` must be `"sandbox"` or `"live"`, and passing providers without a mode is refused, so a typo or a forgotten setting can't run the simulator in production. Oversized or malformed `appId`, account ids, device keys and codes are refused with `INVALID_INPUT`.
 - **No duplicate SMS on retry:** a send is retried only when it provably never reached the provider (connection refused, host not found) or on HTTP 429. Never after a timeout, a reset or a 5xx, so a lost response can't bill you twice.
 - **No silent fallback:** a provider failure is reported, never answered by switching to a weaker method.
 
@@ -52,7 +56,7 @@ Every item below is computed by the router and on by default. Your app applies t
 
 **Operational safety**
 - **Live mode refuses unsafe setups:** an in-memory store, an `hmacKey` under 32 bytes, or sandbox-only providers are rejected at start-up.
-- **Unsigned callbacks are authenticated:** Africa's Talking requires `webhookAuth`, a URL token compared in constant time (with rotation) or an IP allowlist. Only an explicit `insecure_none`, meant for a sandbox behind your own tunnel, opts out. `redactWebhookUrl()` lets you log callback URLs without leaking the token.
+- **Unsigned callbacks are authenticated:** Africa's Talking requires `webhookAuth`, a URL token compared in constant time (with rotation) or an IP allowlist. Only an explicit `insecure_none` opts out, and only with `sandbox: true`. `redactWebhookUrl()` lets you log callback URLs without leaking the token.
 - **Provider conformance kit** (`@promisechain/continuity/testing`): checks error mapping, secret hygiene and that no provider resends after a final error, a 5xx, a timeout or a reset.
 
 ## Keep SMS costs down
@@ -115,6 +119,7 @@ const verifySid = "VA_placeholder";
 const userTypedCode = "000000";
 
 const v = new Continuity({
+  mode: "sandbox", // required whenever providers are passed; "live" for production
   providers: [{ name: "twilio", accountSid, authToken, verifySid }], // simulated in sandbox
 });
 
@@ -136,12 +141,14 @@ The example number is a placeholder. **Your app enforces `hold` and `riskCaps`.*
 | Signup-only | `purpose: "recovery"` throws `RECOVERY_NOT_SUPPORTED` and sends nothing |
 | Weak-proof hold | 24 h, `reduced` caps |
 | Epoch hold (SIM change, new binding) | 72 h, `reversible_only` caps; only the bound device clears it early |
+| Device-unknown hold | 24 h, `reduced` caps, when the binding has no device key |
+| Claim on a provisional binding | held at least until the first claim's hold ends; only waiting clears it |
+| Reply NO | a bare NO from the number vetoes every claim still held on it |
+| No downgrade | never a weaker proof than the strongest one the account has |
+| Pumping breaker | 200 SMS per prefix per day (notices count), then reverse flows |
+| Privacy | stores and events hold only keyed hashes of numbers |
 
 A first verification that is itself still held (for example a code proof in its 24 h weak-proof hold) already counts as the binding, so a new device or another account on that number gets the 72 h epoch hold.
-| Device-unknown hold | 24 h, `reduced` caps, when the binding has no device key |
-| No downgrade | never a weaker proof than the strongest one the account has |
-| Pumping breaker | 200 SMS per prefix per day, then reverse flows |
-| Privacy | stores and events hold only keyed hashes of numbers |
 
 Full list, with policy keys: [`docs/LIBRARY_API.md` §6](docs/LIBRARY_API.md).
 

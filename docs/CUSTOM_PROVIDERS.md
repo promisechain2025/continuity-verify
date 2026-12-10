@@ -16,7 +16,7 @@ A provider is a plain object that implements `Provider` (exported from `@promise
 | `check(req)` | for code proofs | Test what the user typed. `req` is `{ method, verificationId, ref?, code?, token? }`. Returns `{ ok }`. |
 | `prefixes` | no | E.164 prefixes it covers (`["+254", "+1"]`). Omit for worldwide. |
 | `cost` | no | USD per method, for least-cost choice (default 1). |
-| `sendNotice(phone, text)` | no | Can send the "reply NO" notice. If no provider has it, no notice is sent. |
+| `sendNotice(phone, text)` | no | Can send the "reply NO" notice; each notice counts against the prefix's SMS budget. If no provider has it, no notice is sent: listen for `hold.started` and notify the user another way. |
 | `lookupSimSwap(phone)` | no | A SIM-swap / network lookup. If no provider has it, the SIM status is `unknown` and caps stay `reduced`. |
 | `parseWebhook(req)` | no | Turns an inbound callback (WhatsApp reply, MO-SMS, missed call) into an event. Must verify the vendor's signature. |
 | `sandboxOnly` | no | `true` for fakes. Live mode refuses these. |
@@ -150,7 +150,7 @@ const v = new Continuity({
 A provider moves messages. **All safety decisions stay in the router**, whichever provider you plug in:
 
 - **Method choice**: which proof is asked for, in the ladder order, subject to device and country rules. A provider cannot ask for a weaker proof, skip one, or choose another provider's method.
-- **Holds**: an SMS or WhatsApp code always gets the 24-hour `weak_first_proof` hold, whatever the vendor says about delivery or "verified". `check` returning `{ ok: true }` proves *a code was right*, nothing more.
+- **Holds**: an SMS or WhatsApp code always gets the 24-hour `weak_first_proof` hold, whatever the vendor says about delivery or "verified". `check` returning `{ ok: true }` proves *a code was right*, nothing more; any value other than `ok: true` is a failure. Throw `ContinuityError("INVALID_PHONE")` or `("RATE_LIMITED")` from `start` only when nothing was sent: those refund the breaker reservation.
 - **Damage caps** (`riskCaps`): derived from holds and the SIM status. A provider has no way to raise them.
 - **No-downgrade**: an account that holds a stronger factor is never given a weaker proof (`DOWNGRADE_REFUSED`); a code never stands in for a reverse or silent proof.
 - **Pumping breaker, rate limits, attempt limits, expiry, bindings, device keys**: all counted and enforced by the router, in your store.

@@ -3,6 +3,7 @@ import type { Next } from "./types.js";
 export type ErrorCode =
   | "INVALID_PHONE"
   | "INVALID_CONFIG"
+  | "INVALID_INPUT"
   | "NO_PROVIDER_FOR_ROUTE"
   | "DOWNGRADE_REFUSED"
   | "NOT_FOUND"

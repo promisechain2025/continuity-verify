@@ -138,6 +138,11 @@ export interface CheckProof {
   deviceKeyHash?: string;
   /** The app confirms an existing device (passkey or device key) approved this. Clears holds that allow it. */
   existingDeviceApproved?: boolean;
+  /**
+   * The app confirms the existing device (with its `deviceKeyHash`) **rejected** this claim.
+   * Vetoes the held claim, like a "NO" reply from the number.
+   */
+  existingDeviceRejected?: boolean;
 }
 
 /** SIM lookup answer from a provider. `null` lastSimChangeAt means "no change on record". */
