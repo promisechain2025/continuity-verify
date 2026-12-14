@@ -29,8 +29,9 @@ import { makeHttpClient, providerError, redact } from "./http.js";
  * expected result, not a failure of the verification, and leave the attempt limit to the app (the router's
  * maxAttempts). A FAIL, DENIED or ABORTED status is terminal at Sinch (attempts used up, expired or cancelled), so it
  * throws TOO_MANY_ATTEMPTS, as Vonage's "expired" does: the router closes the verification and stops calling Sinch.
- * (An earlier note here said one wrong code ends a Sinch verification. The live run behind it was confounded by
- * Sinch's default expiry of about 20 seconds, fixed in 0.4.0, so that claim was not established.)
+ * Live-tested 2026-12-14 (US number, 10-minute expiry): a wrong code got HTTP 400 / 40003 and the status stayed PENDING;
+ * the right code about 8 minutes after start got SUCCESSFUL. (0.4.0 said one wrong code ends a Sinch verification; the
+ * FAILs behind that came from Sinch's old default expiry of about 20 seconds.)
  */
 
 export const SINCH_VERIFICATION_BASE_URL = "https://verification.api.sinch.com/verification/v1";

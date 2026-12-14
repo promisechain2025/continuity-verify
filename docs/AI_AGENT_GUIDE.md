@@ -79,7 +79,7 @@ Runnable minimal servers: [`examples/express`](../examples/express), [`examples/
 - With several providers, the router uses the cheapest one that offers the chosen method and covers the number (`prefixes`, `cost`).
 - Testing status of the built-in adapters (keep this wording when you describe them):
   - Twilio Verify: **live-verified once (2026-12-08, trial)**.
-  - Sinch Verification: **live-verified (2026-12-09)**. A wrong code leaves a Sinch verification open (the router's 5-attempt limit applies); a `FAIL`, `DENIED` or `ABORTED` status closes it and `check` throws `TOO_MANY_ATTEMPTS`: start a new one then. The adapter sends a 10-minute code expiry by default. Sinch's SMS code is 4 digits, and `next.length` reports 4.
+  - Sinch Verification: **live-verified (2026-12-09)**. A wrong code leaves a Sinch verification open (live-tested 2026-12-14; the router's 5-attempt limit applies); a `FAIL`, `DENIED` or `ABORTED` status closes it and `check` throws `TOO_MANY_ATTEMPTS`: start a new one then. The adapter sends a 10-minute code expiry by default. Sinch's SMS code is 4 digits, and `next.length` reports 4.
   - Vonage Verify: **contract- and conformance-tested; live test pending**.
   - Africa's Talking: **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**.
 
