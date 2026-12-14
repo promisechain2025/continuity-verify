@@ -4,6 +4,23 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+Fixes from the third review of 0.4.0 (2026-12-14).
+
+### Changed
+- **A missed call now ranks below an SMS code for no-downgrade** (`METHOD_STRENGTH.missed_call` is 0, was 2). Its only proof is the caller ID in the provider's callback, which can be spoofed. Before, a missed call (spoofed or not) became the account's strongest factor and then refused SMS with `DOWNGRADE_REFUSED`. Now an account that holds an SMS code or better is not offered a missed call, and a missed call never raises the floor. The ladder order is unchanged, and a missed call is still held like any first proof. A binding that 0.4.0 wrote after a missed call keeps its stored strength, so such an account can still be refused SMS until the binding is replaced; only the Africa's Talking adapter offered missed calls, and it was not live-tested.
+- **Sinch: a wrong code closes the verification.** Sinch ends a verification after one wrong code (error 40003, then status `FAIL`), but the router kept it open and reported 4 attempts left that Sinch would refuse. The adapter now answers a 40003, and a `FAIL`, `DENIED` or `ABORTED` status, with `{ ok: false, closed: true }`; the router closes the verification (`attemptsLeft: 0`; a later check throws `TOO_MANY_ATTEMPTS` without calling Sinch). `PENDING` still keeps it open.
+- **Sandbox simulation of a named config now does what the real adapter does in live mode.** `{ name: "twilio" }`, `"vonage"` and the new `"sinch"` simulate an SMS code only, with no SIM lookup and no notice; `"africastalking"` keeps SMS code, MO-SMS, missed call and the notice, without a lookup. Before, the simulation had a lookup and notices (and WhatsApp for Twilio), so sandbox showed `simEpochStatus: "unchanged"`, caps reaching `normal` and a "reply NO" notice that production never would. The quickstart now starts with `sms_code` instead of `whatsapp_code`.
+- **Examples:** they build the library on first run (fresh clone: no `dist/` yet), map every error code to a fitting HTTP status (`DOWNGRADE_REFUSED` 403, `PROOF_MISMATCH` 400, `NO_PROVIDER_FOR_ROUTE` 422, `PROVIDER_ERROR` 502, `BREAKER_OPEN` 503, ...; before, these were 500) and send `Retry-After` when the library gives one. The live snippets pass `verifySid`, so the SMS is not branded "Continuity".
+
+### Added
+- `Provider.check` may return `closed: true` (type `ProviderCheckResult`) when the vendor has ended the verification. Optional; existing providers are unaffected.
+
+### Docs
+- Corrected overclaims: the package headline no longer lists SIM-change holds as on by default without a lookup; the pumping-breaker text no longer says notices are kept within the budget (they count against it but are always sent, since a notice is the owner's veto); `DESIGN.md` says what the library does today next to the "always with a SIM-swap lookup" design row.
+- `AI_AGENT_GUIDE.md`, `llms.txt` and `llms-full.txt` state what each built-in adapter turns on (no adapter has a SIM lookup; only Africa's Talking sends the notice), and list more common mistakes (missing `verifySid` or `brand`, promising SIM-swap protection with Twilio, Vonage or Sinch alone, mapping every error to 500).
+- The `twilio-verify-alternative` npm keyword is removed: Continuity runs on top of a provider such as Twilio Verify, it does not replace it.
+- Install notes say the package is ESM only, and that `require()` needs Node 20.19+ or 22.12+.
+
 ## [0.4.0] - 2026-12-09 (pre-release)
 
 Released as **0.4.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). See *Upgrading from 0.3* below.

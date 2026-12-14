@@ -1,5 +1,5 @@
 import { isE164 } from "../phone.js";
-import type { Method, Provider, ProviderCheckRequest, ProviderStartRequest, ProviderStartResult } from "../types.js";
+import type { Method, Provider, ProviderCheckRequest, ProviderCheckResult, ProviderStartRequest, ProviderStartResult } from "../types.js";
 import { makeHttpClient, providerError, redact } from "./http.js";
 
 /**
@@ -26,8 +26,9 @@ import { makeHttpClient, providerError, redact } from "./http.js";
  * Sinch generates, sends and checks the code. No `sendNotice`, no SIM lookup, no callbacks.
  *
  * One wrong code ends it: in the live test (2026-12-09) a wrong code got error 40003 and Sinch then marked the
- * verification FAIL, so the right code sent afterwards was refused. The library still counts that as one wrong
- * attempt and leaves the verification open; the app should start a new verification after a wrong Sinch code.
+ * verification FAIL, so the right code sent afterwards was refused. So a 40003, and a FAIL, DENIED or ABORTED
+ * status, answer { ok: false, closed: true }: the router closes the verification (attemptsLeft 0, a later check
+ * throws TOO_MANY_ATTEMPTS) instead of offering attempts Sinch will refuse, and the app starts a new one.
  */
 
 export const SINCH_VERIFICATION_BASE_URL = "https://verification.api.sinch.com/verification/v1";
@@ -185,7 +186,7 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
       return { ref: id, codeLength };
     },
 
-    async check(req: ProviderCheckRequest): Promise<{ ok: boolean }> {
+    async check(req: ProviderCheckRequest): Promise<ProviderCheckResult> {
       if (req.method !== "sms_code" || typeof req.code !== "string" || !req.ref || !VERIFICATION_ID.test(req.ref)) return { ok: false };
       const code = req.code.replace(/\s+/g, "");
       if (!/^\d{4,10}$/.test(code)) return { ok: false };
@@ -199,12 +200,16 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
       if (r.ok) {
         const status = (r.body as { status?: unknown } | undefined)?.status;
         if (status === "ERROR") throw providerError(NAME, "PROVIDER_ERROR", "Sinch could not complete the verification (ERROR)");
-        // FAIL, PENDING, DENIED and ABORTED are all "not verified".
+        // FAIL, DENIED and ABORTED are terminal at Sinch: no later code can pass.
+        if (status === "FAIL" || status === "DENIED" || status === "ABORTED") return { ok: false, closed: true };
+        // PENDING (or anything unknown) is "not verified" and still open.
         return { ok: status === "SUCCESSFUL" };
       }
       const { code: ec } = sinchError(r.body);
-      // 40003 "Invalid identity or code" is a wrong code; 40400 means the verification is unknown or finished.
-      if (ec === 40003 || ec === 40400 || r.status === 404) return { ok: false };
+      // 40003 "Invalid identity or code" is a wrong code, and Sinch ends the verification on it.
+      if (ec === 40003) return { ok: false, closed: true };
+      // 40400 means the verification is unknown or finished.
+      if (ec === 40400 || r.status === 404) return { ok: false };
       throwFor(r.status, r.body);
     },
   };

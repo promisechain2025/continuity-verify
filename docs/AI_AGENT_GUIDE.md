@@ -57,7 +57,15 @@ import { Continuity, twilioVerify } from "@promisechain/continuity";
 
 const v = new Continuity({
   mode: "live",
-  providers: [twilioVerify({ accountSid: process.env.TWILIO_ACCOUNT_SID!, authToken: process.env.TWILIO_AUTH_TOKEN! })],
+  providers: [
+    twilioVerify({
+      accountSid: process.env.TWILIO_ACCOUNT_SID!,
+      authToken: process.env.TWILIO_AUTH_TOKEN!,
+      // Your Verify service: Twilio puts its name in the SMS. Without it the adapter
+      // finds or creates a service named "Continuity", and your users see that name.
+      verifySid: process.env.TWILIO_VERIFY_SID!,
+    }),
+  ],
   store: myPersistentStore, // Redis, Postgres, ... yours; must be persistent and atomic
   hmacKey: process.env.CONTINUITY_HMAC_KEY!,
 });
@@ -71,9 +79,21 @@ Runnable minimal servers: [`examples/express`](../examples/express), [`examples/
 - With several providers, the router uses the cheapest one that offers the chosen method and covers the number (`prefixes`, `cost`).
 - Testing status of the built-in adapters (keep this wording when you describe them):
   - Twilio Verify: **live-verified once (2026-12-08, trial)**.
-  - Sinch Verification: **live-verified (2026-12-09)**. Sinch ends a verification after one wrong code, so start a new one after a wrong code. The adapter sends a 10-minute code expiry by default. Sinch's SMS code is 4 digits, and `next.length` reports 4.
+  - Sinch Verification: **live-verified (2026-12-09)**. Sinch ends a verification after one wrong code; the router closes it too (`attemptsLeft: 0`, then `TOO_MANY_ATTEMPTS`), so start a new one. The adapter sends a 10-minute code expiry by default. Sinch's SMS code is 4 digits, and `next.length` reports 4.
   - Vonage Verify: **contract- and conformance-tested; live test pending**.
   - Africa's Talking: **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**.
+
+### What each built-in adapter turns on
+
+Tell your user this before recommending a provider: several headline protections need a SIM-swap lookup or a notice channel, and most built-in adapters have neither.
+
+| Adapter | SIM-change hold | "Reply NO" veto | Caps after a clean verification |
+|---|---|---|---|
+| `twilioVerify`, `vonageVerify`, `sinchVerification` | never fires (no SIM lookup) | none (no notice) | stay `reduced` (`sim_unchecked`) |
+| `africastalking` | never fires (no SIM lookup) | yes | stay `reduced` (`sim_unchecked`) |
+| any of the above plus your own `lookupSimSwap` provider | yes | as above | can reach `normal` |
+
+New-device, new-account and weak-proof holds, no-downgrade, rate limits and the pumping breaker work with every adapter.
 
 ## Handling results
 
@@ -95,3 +115,6 @@ Runnable minimal servers: [`examples/express`](../examples/express), [`examples/
 7. **Using phone verification for recovery.** It is refused.
 8. **Retrying a failed send yourself.** The adapters already avoid duplicate SMS; a blind retry can send twice.
 9. **Expecting a code length of 6 everywhere.** Use `next.length` (Sinch's default is 4).
+10. **Omitting `verifySid` (Twilio) or `brand` (Vonage).** The default name in the SMS is "Continuity", not your app's.
+11. **Promising SIM-swap protection with Twilio, Vonage or Sinch alone.** None of them gives the router a SIM lookup; see the table above.
+12. **Mapping every `ContinuityError` to HTTP 500.** `DOWNGRADE_REFUSED` (403), `PROOF_MISMATCH` (400), `BREAKER_OPEN` (503) and `RATE_LIMITED` (429, with `retryAfter`) are expected outcomes; the examples show a full mapping.

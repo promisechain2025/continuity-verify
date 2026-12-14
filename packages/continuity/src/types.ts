@@ -21,12 +21,17 @@ export const CODE_METHODS: readonly Method[] = ["whatsapp_code", "sms_code"];
 /**
  * Strength used by no-downgrade. Higher is stronger. `reuse` inherits the
  * strength of the proof being reused, so it is not listed here.
+ *
+ * A missed call ranks below an SMS code: its only proof is the caller ID in the provider's
+ * callback, which can be spoofed. It stays in the ladder (it costs nothing and is held like any
+ * first proof), but it never raises the no-downgrade floor, and an account whose strongest factor
+ * is an SMS code or better is not offered one.
  */
 export const METHOD_STRENGTH: Record<Exclude<Method, "reuse">, number> = {
   carrier_silent: 3,
   whatsapp_reverse: 2,
   mo_sms: 2,
-  missed_call: 2,
+  missed_call: 0,
   flash_call: 2,
   whatsapp_code: 1,
   sms_code: 1,
@@ -200,6 +205,12 @@ export interface WebhookRequest {
   remoteIp?: string;
 }
 
+export interface ProviderCheckResult {
+  ok: boolean;
+  /** The provider has ended this verification; no later code can pass. */
+  closed?: boolean;
+}
+
 /** The provider interface. Real adapters (Twilio, Africa's Talking, ...) implement this later. */
 export interface Provider {
   name: string;
@@ -212,7 +223,12 @@ export interface Provider {
   /** True for fake providers; refused in live mode. */
   sandboxOnly?: boolean;
   start?(req: ProviderStartRequest): Promise<ProviderStartResult>;
-  check?(req: ProviderCheckRequest): Promise<{ ok: boolean }>;
+  /**
+   * `ok: false` for a wrong or expired code (never throw for that). Add `closed: true` when the
+   * provider has ended the verification and will refuse every later code (Sinch does after one
+   * wrong code): the router then closes it too, so the app is told to start a new one.
+   */
+  check?(req: ProviderCheckRequest): Promise<ProviderCheckResult>;
   /** Plain-text notice ("reply NO to cancel"). */
   sendNotice?(phone: string, text: string): Promise<void>;
   lookupSimSwap?(phone: string): Promise<SimLookup>;

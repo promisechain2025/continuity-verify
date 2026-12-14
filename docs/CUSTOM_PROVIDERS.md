@@ -13,7 +13,7 @@ A provider is a plain object that implements `Provider` (exported from `@promise
 | `name` | yes | Unique label, used in errors, events and webhook routing. |
 | `methods` | yes | The proofs it can run: `sms_code`, `whatsapp_code`, `whatsapp_reverse`, `mo_sms`, `missed_call`, `carrier_silent`, `flash_call`. Declare only what it really does. |
 | `start(req)` | for any proof | Begin a proof. `req` is `{ phone, method, verificationId, nonce? }`. Returns `{ ref?, target?, proved? }`. |
-| `check(req)` | for code proofs | Test what the user typed. `req` is `{ method, verificationId, ref?, code?, token? }`. Returns `{ ok }`. |
+| `check(req)` | for code proofs | Test what the user typed. `req` is `{ method, verificationId, ref?, code?, token? }`. Returns `{ ok, closed? }`. |
 | `prefixes` | no | E.164 prefixes it covers (`["+254", "+1"]`). Omit for worldwide. |
 | `cost` | no | USD per method, for least-cost choice (default 1). |
 | `sendNotice(phone, text)` | no | Can send the "reply NO" notice; each notice counts against the prefix's SMS budget. If no provider has it, no notice is sent: listen for `hold.started` and notify the user another way. |
@@ -33,6 +33,7 @@ Most providers need only `name`, `methods`, `start` and `check`.
 ### `check`: what it must do
 
 - Return `{ ok: true }` only for the right code. A wrong code is `{ ok: false }`, not an error. The router counts attempts (5 per verification); the vendor may count too.
+- If the vendor has **ended** the verification and will refuse every later code (Sinch does after one wrong code), return `{ ok: false, closed: true }`. The router then closes it (`attemptsLeft: 0`) instead of offering attempts the vendor will refuse.
 - Return `{ ok: false }` for a missing code, a non-numeric code, or an unknown reference, without calling the vendor when possible.
 - Do not retry a lost response on `check`: the code may already have been accepted.
 - Make a code one-time use.
@@ -140,7 +141,7 @@ const v = new Continuity({
   providers: [
     myGateway, // covers +1 only, cheapest there
     twilioVerify({ accountSid: "AC" + "0".repeat(32), authToken: "…", prefixes: ["+44", "+49"], cost: { sms_code: 0.05 } }),
-    vonageVerify({ apiKey: "abcd1234", apiSecret: "…", cost: { sms_code: 0.06 } }), // worldwide, used where the others do not cover
+    vonageVerify({ apiKey: "abcd1234", apiSecret: "…", brand: "YourApp", cost: { sms_code: 0.06 } }), // worldwide; brand is shown in the SMS
   ],
 });
 ```

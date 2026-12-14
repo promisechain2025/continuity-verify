@@ -455,16 +455,17 @@ export class Continuity {
         rec.attempts = Math.max(rec.attempts + 1, attempt);
         const provider = this.providerNamed(rec.provider);
         let ok = false;
+        let closedByProvider = false;
         try {
-          ok = (
-            await provider?.check?.({
-              method: rec.method,
-              verificationId: rec.id,
-              ...(rec.ref !== undefined ? { ref: rec.ref } : {}),
-              ...(proof.code !== undefined ? { code: proof.code } : {}),
-              ...(proof.token !== undefined ? { token: proof.token } : {}),
-            })
-          )?.ok === true;
+          const answer = await provider?.check?.({
+            method: rec.method,
+            verificationId: rec.id,
+            ...(rec.ref !== undefined ? { ref: rec.ref } : {}),
+            ...(proof.code !== undefined ? { code: proof.code } : {}),
+            ...(proof.token !== undefined ? { token: proof.token } : {}),
+          });
+          ok = answer?.ok === true;
+          closedByProvider = !ok && answer?.closed === true;
         } catch (e) {
           // The provider's own attempt limit closes the verification too, so later checks
           // don't keep calling it.
@@ -480,9 +481,13 @@ export class Continuity {
           // closed it since. Never write this stale copy over a record that has moved on.
           // Close as failed only when every allowed attempt has been answered wrong, so no right
           // code can still be in flight.
+          // The provider may also have ended the verification itself (`closed`): then no right
+          // code can pass any more, so close it now instead of offering attempts it will refuse.
           const wrong = await this.store.incr(`wrong:${rec.id}`, this.inFlightTtl(rec, now));
           const moved =
-            wrong >= this.policy.maxAttempts ? await this.close(rec, "failed") : await this.saveInFlight(rec);
+            closedByProvider || wrong >= this.policy.maxAttempts
+              ? await this.close(rec, "failed")
+              : await this.saveInFlight(rec);
           return this.result(moved ?? rec);
         }
         rec.status = "proved";
@@ -1127,7 +1132,7 @@ export class Continuity {
       simEpochStatus: rec.simEpochStatus ?? "unknown",
       hold,
       riskCaps: this.caps(rec, verified, reasons),
-      attemptsLeft: Math.max(0, this.policy.maxAttempts - rec.attempts),
+      attemptsLeft: rec.status === "failed" ? 0 : Math.max(0, this.policy.maxAttempts - rec.attempts),
     };
     // "pending": check again. A proved record is still being finalized (by a parallel check).
     if (rec.status === "proved" || (rec.status === "pending" && !CODE_METHODS.includes(rec.method))) {

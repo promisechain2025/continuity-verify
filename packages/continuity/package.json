@@ -13,7 +13,6 @@
     "account-takeover",
     "device-binding",
     "twilio-verify",
-    "twilio-verify-alternative",
     "sinch",
     "sinch-verification",
     "vonage",

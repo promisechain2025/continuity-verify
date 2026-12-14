@@ -1,15 +1,21 @@
-import Fastify from "fastify";
-import { continuity, errorBody, httpStatus } from "./continuity.js";
+import Fastify, { type FastifyReply } from "fastify";
+import { continuity, errorBody, httpStatus, retryAfter } from "./continuity.js";
 
 const app = Fastify();
 type Body = { phone?: string; id?: string; code?: string };
+
+function fail(reply: FastifyReply, e: unknown) {
+  const wait = retryAfter(e);
+  if (wait !== undefined) reply.header("Retry-After", String(wait));
+  return reply.code(httpStatus(e)).send(errorBody(e));
+}
 
 app.post<{ Body: Body }>("/verify/start", async (req, reply) => {
   try {
     const s = await continuity.start(String(req.body?.phone ?? ""), { appId: "example", context: { purpose: "signup" } });
     return { id: s.id, method: s.method, next: s.next };
   } catch (e) {
-    return reply.code(httpStatus(e)).send(errorBody(e));
+    return fail(reply, e);
   }
 });
 
@@ -19,7 +25,7 @@ app.post<{ Body: Body }>("/verify/check", async (req, reply) => {
     // Your app enforces hold and riskCaps; here they are just returned.
     return { verified: r.verified, pending: r.pending ?? false, hold: r.hold, riskCaps: r.riskCaps };
   } catch (e) {
-    return reply.code(httpStatus(e)).send(errorBody(e));
+    return fail(reply, e);
   }
 });
 

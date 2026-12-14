@@ -170,15 +170,20 @@ describe("sinchVerification: check", () => {
     expect(m.calls[0]!.json).toEqual({ method: "sms", sms: { code: "123456" } });
   });
 
-  it("FAIL, PENDING, DENIED, ABORTED and a wrong code (40003) are { ok: false }; so is an unknown id (40400)", async () => {
-    for (const s of ["FAIL", "PENDING", "DENIED", "ABORTED"]) {
-      const m = mockFetch([report(s)]);
-      await expect(sinchVerification(cfg(m.fn)).check!(req("000000"))).resolves.toEqual({ ok: false });
-    }
-    for (const reply of [err(400, 40003, "Invalid identity or code."), err(404, 40400, "Requested resource was not found."), jsonRes(404, {})]) {
+  it("PENDING and an unknown id (40400, 404) are { ok: false }; FAIL, DENIED, ABORTED and a wrong code (40003) also say closed", async () => {
+    const m0 = mockFetch([report("PENDING")]);
+    await expect(sinchVerification(cfg(m0.fn)).check!(req("000000"))).resolves.toEqual({ ok: false });
+    for (const reply of [err(404, 40400, "Requested resource was not found."), jsonRes(404, {})]) {
       const m = mockFetch([reply]);
       await expect(sinchVerification(cfg(m.fn)).check!(req("000000"))).resolves.toEqual({ ok: false });
     }
+    // Sinch ends the verification on these: no later code can pass.
+    for (const s of ["FAIL", "DENIED", "ABORTED"]) {
+      const m = mockFetch([report(s)]);
+      await expect(sinchVerification(cfg(m.fn)).check!(req("000000"))).resolves.toEqual({ ok: false, closed: true });
+    }
+    const m = mockFetch([err(400, 40003, "Invalid identity or code.")]);
+    await expect(sinchVerification(cfg(m.fn)).check!(req("000000"))).resolves.toEqual({ ok: false, closed: true });
   });
 
   it("status ERROR is a PROVIDER_ERROR, and an auth failure on check is not hidden", async () => {
@@ -222,15 +227,26 @@ describe("sinchVerification through the router (live mode, mocked Sinch)", () =>
     expect(m.calls).toHaveLength(2);
   });
 
-  it("a wrong code then FAIL: the wrong code is refused, and the right code afterwards is refused too (Sinch ends the verification)", async () => {
-    const m = mockFetch([started(), err(400, 40003, "Invalid identity or code."), report("FAIL")]);
+  it("a wrong code ends the verification: verified false, attemptsLeft 0, then TOO_MANY_ATTEMPTS without calling Sinch again", async () => {
+    const m = mockFetch([started(), err(400, 40003, "Invalid identity or code.")]);
     const clock = createTestClock();
     const v = new Continuity({ mode: "live", providers: [sinchVerification(cfg(m.fn))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
     const s = await v.start(US, { appId: "demo", context: { purpose: "signup" } });
-    expect((await v.check(s.id, { code: "000000" })).verified).toBe(false);
-    const r = await v.check(s.id, { code: "1234" });
-    expect(r.verified).toBe(false);
-    expect(r.attemptsLeft).toBe(3);
-    expect(m.calls.map((c) => c.method)).toEqual(["POST", "PUT", "PUT"]);
+    const wrong = await v.check(s.id, { code: "000000" });
+    expect(wrong.verified).toBe(false);
+    expect(wrong.attemptsLeft).toBe(0);
+    await expect(v.check(s.id, { code: "1234" })).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
+    expect(m.calls.map((c) => c.method)).toEqual(["POST", "PUT"]);
+  });
+
+  it("a PENDING answer keeps the verification open", async () => {
+    const m = mockFetch([started(), report("PENDING"), report("SUCCESSFUL")]);
+    const clock = createTestClock();
+    const v = new Continuity({ mode: "live", providers: [sinchVerification(cfg(m.fn))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
+    const s = await v.start(US, { appId: "demo", context: { purpose: "signup" } });
+    const first = await v.check(s.id, { code: "1111" });
+    expect(first.verified).toBe(false);
+    expect(first.attemptsLeft).toBe(4);
+    expect((await v.check(s.id, { code: "1234" })).verified).toBe(true);
   });
 });

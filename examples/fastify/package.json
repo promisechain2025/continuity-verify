@@ -2,7 +2,7 @@
   "name": "continuity-example-fastify",
   "private": true,
   "type": "module",
-  "scripts": { "start": "tsx server.ts", "typecheck": "tsc -p tsconfig.json" },
+  "scripts": { "start": "tsx server.ts", "typecheck": "tsc -p tsconfig.json", "prestart": "node ../ensure-lib.mjs", "pretypecheck": "node ../ensure-lib.mjs" },
   "dependencies": {
     "@promisechain/continuity": "file:../../packages/continuity",
     "fastify": "^5.0.0"
