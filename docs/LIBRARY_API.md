@@ -81,7 +81,7 @@ const r = await v.check(s.id, { code: userTypedCode });
 
 | Default | Rule | Policy key |
 |---|---|---|
-| First-proof ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code last | `allowMethods` |
+| First-proof ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → flash call → SMS code → missed call (fallback only: caller ID can be spoofed) | `allowMethods` |
 | SIM-swap lookup | Run where a provider offers it. Cached 1 h for low-value signups only, never for new device or step-up. A lookup error means `unknown`, never `unchanged`. `"required"` makes a missing or failed lookup an error (`LOOKUP_UNAVAILABLE`) | `simSwapLookup`, `lookupCacheMinutes` |
 | Weak-proof hold | **24 h**, `reduced` caps: after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call) unless the bound device of the same account proves the number again. Every held claim gets one "reply NO" notice where a provider can send it (`policy.notice`; otherwise listen for `hold.started`), and a bare NO ("no", "n", "nope", "not me", any case or punctuation) vetoes every claim still held on the number | `holdHours`, `notice` |
 | Epoch hold | **72 h**, `reversible_only` caps: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or is omitted against) the bound one. Only the bound device clears it early | `epochHoldHours` |
@@ -128,7 +128,7 @@ Phase 1 adapters (v0 implements fake/sandbox providers plus the first real adapt
 | Telnyx, Africa's Talking | local-cost SMS routes; Africa's Talking SIM-swap insights |
 | WhatsApp (Cloud API) | reverse WhatsApp (inbound) and auth templates |
 
-Each provider implements the same small interface (`Provider` in `src/types.ts`): `methods` and `prefixes` (which proofs, in which countries), `cost`, `start(req)`, `check(req)`, `sendNotice?(phone, text)`, `lookupSimSwap?(number)`, `parseWebhook?(request)`. In sandbox, a plain config such as `{ name: "twilio", ... }` is simulated by a fake. The router orders them by cost and capability per market; it does not hard-code any vendor.
+Each provider implements the same small interface (`Provider` in `src/types.ts`): `methods` and `prefixes` (which proofs, in which countries), `cost`, `start(req)`, `check(req)`, `sendNotice?(phone, text)`, `lookupSimSwap?(number)`, `parseWebhook?(request)`. In sandbox, a plain config such as `{ name: "twilio", ... }` is simulated by a fake with the same methods, SIM lookup and notice as the built-in adapter in live mode: for `twilio`, `vonage` and `sinch` an SMS code only, with no SIM lookup and no notice; for `africastalking` SMS code, MO-SMS, missed call and the notice, with no SIM lookup. So sandbox shows the same `simEpochStatus: "unknown"`, `reduced` caps and notices that production will. Not simulated: the vendor's code length (every sandbox code is `000000`, so Sinch's 4-digit hint is not reproduced) and its own attempt or expiry rules. The router orders them by cost and capability per market; it does not hard-code any vendor.
 
 ### 8a. Africa's Talking adapter (first real provider)
 
@@ -225,7 +225,7 @@ const twilio = twilioVerify({
   accountSid: process.env.TWILIO_ACCOUNT_SID!, // "AC" + 32 hex
   authToken: process.env.TWILIO_AUTH_TOKEN!,
   verifySid: process.env.TWILIO_VERIFY_SID,    // optional "VA" + 32 hex; omit to find or create a service
-  serviceName: "Continuity",                   // used when verifySid is omitted (max 30 chars, no personal data)
+  serviceName: "YourApp",                      // used when verifySid is omitted; Twilio shows it in the SMS. Default "Continuity" (max 30 chars, no personal data)
   maxRetries: 1,                               // optional: retries only requests that never reached Twilio, and 429
 });
 const v = new Continuity({ mode: "live", providers: [twilio], store: myPersistentStore, hmacKey });
@@ -280,7 +280,8 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 | `42901` (same number too quickly), `42900`, HTTP 429 | `RATE_LIMITED`. `42901` is a per-number limit: final, never retried; `42900` and a plain 429 are retried up to `maxRetries` |
 | `401` / `401xx` (bad auth), `40200` (no credit), `5xx` | `PROVIDER_ERROR` |
 | check: status `SUCCESSFUL` | `{ ok: true }` |
-| check: `FAIL`, `PENDING`, `DENIED`, `ABORTED`, error `40003` (wrong code), `40400` (unknown id) | `{ ok: false }` |
+| check: `PENDING`, error `40003` (wrong code), `40400` (unknown id) | `{ ok: false }`; the verification stays open |
+| check: `FAIL`, `DENIED`, `ABORTED` | `TOO_MANY_ATTEMPTS`: Sinch has ended the verification, so the router closes it |
 | check: status `ERROR` | `PROVIDER_ERROR` |
 
 **Basic authentication only.** Sinch recommends application-signed requests for production; they are not implemented, and an app whose minimum authentication level is "signed" will be refused (`PROVIDER_ERROR`). No `sendNotice`, no SIM lookup, no callbacks.
@@ -289,7 +290,7 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 
 **Code length hint.** Sinch's default SMS code is 4 digits, so `start` answers `next: { type: "enter_code", length: 4 }`. Set `codeLength` if your Sinch app sends another length. Providers can report it through the optional `codeLength` of their start result; Vonage and Africa's Talking report their `codeLength`, and Twilio the `codeLength` you configure or the `code_length` of the service it finds by name. Without a report, the hint is `policy.codeLength` (6).
 
-**One wrong code ends a Sinch verification.** In the live test a wrong code got error 40003 and Sinch then marked the verification `FAIL`, so the right code sent afterwards was refused. The library counts it as one wrong attempt and leaves the verification open; start a new verification after a wrong Sinch code.
+**A wrong code leaves a Sinch verification open.** Sinch's documentation calls a wrong code an expected result, not a failure of the verification, and leaves the attempt limit to the app, so the router's `maxAttempts` (5) applies. A `FAIL`, `DENIED` or `ABORTED` status is terminal at Sinch (attempts used up, expired or cancelled): the adapter throws `TOO_MANY_ATTEMPTS`, as the Vonage adapter does for a closed request, and the router closes the verification, so later checks don't call Sinch. **Live-tested 2026-12-14** (US number, 10-minute expiry): a wrong code got HTTP 400 `errorCode 40003` and the status stayed `PENDING`; the right code about 8 minutes after start got `SUCCESSFUL`. The 0.4.0 notes said one wrong code ends a Sinch verification; that was wrong (the `FAIL`s behind it came from Sinch's old default expiry of about 20 seconds).
 
 **Regional hosts.** The start answer's `_links` may point to a regional host (for example `dc-euc1-std.verification.api.sinch.com`). The global host worked for the report in the live test, so the adapter does not follow the links.
 

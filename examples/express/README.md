@@ -27,7 +27,15 @@ declare const myPersistentStore: Store;
 
 export const continuity = new Continuity({
   mode: "live",
-  providers: [twilioVerify({ accountSid: process.env.TWILIO_ACCOUNT_SID!, authToken: process.env.TWILIO_AUTH_TOKEN! })],
+  providers: [
+    twilioVerify({
+      accountSid: process.env.TWILIO_ACCOUNT_SID!,
+      authToken: process.env.TWILIO_AUTH_TOKEN!,
+      // Your Verify service: Twilio puts its name in the SMS. Without it the adapter
+      // finds or creates a service named "Continuity", and your users see that name.
+      verifySid: process.env.TWILIO_VERIFY_SID!,
+    }),
+  ],
   store: myPersistentStore,
   hmacKey: process.env.CONTINUITY_HMAC_KEY!, // at least 32 bytes, secret and stable
 });

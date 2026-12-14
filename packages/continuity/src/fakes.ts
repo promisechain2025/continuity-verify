@@ -74,7 +74,13 @@ export interface FakeOptions {
 
 /** Generic fake. The named helpers below are what most tests use. */
 export function fakeProvider(
-  opts: FakeOptions & { name: string; methods: Method[]; lookup?: (phone: string) => SimLookup },
+  opts: FakeOptions & {
+    name: string;
+    methods: Method[];
+    lookup?: (phone: string) => SimLookup;
+    /** false: no `sendNotice`, like a real adapter that can't send one. Default true. */
+    notice?: boolean;
+  },
 ): Provider {
   const p: Provider = {
     name: opts.name,
@@ -112,6 +118,7 @@ export function fakeProvider(
     },
   };
   if (opts.prefixes) p.prefixes = opts.prefixes;
+  if (opts.notice === false) delete p.sendNotice;
   if (opts.lookup) {
     const answer = opts.lookup;
     p.lookupSimSwap = async (phone) => answer(phone);
@@ -147,14 +154,22 @@ export function defaultSandboxProviders(): Provider[] {
   return [fakeSilent(), fakeWhatsApp(), fakeMoSms(), fakeSms(), fakeLookup()];
 }
 
-/** What each named provider config can do, for sandbox simulation. Real adapters are not in v0. */
-const KNOWN: Record<string, { methods: Method[]; lookup: boolean }> = {
-  twilio: { methods: ["sms_code", "whatsapp_code"], lookup: true },
-  vonage: { methods: ["sms_code", "whatsapp_code", "carrier_silent"], lookup: true },
-  firebase_pnv: { methods: ["carrier_silent"], lookup: false },
-  telnyx: { methods: ["sms_code"], lookup: false },
-  africastalking: { methods: ["sms_code", "mo_sms", "missed_call"], lookup: true },
-  whatsapp: { methods: ["whatsapp_reverse", "whatsapp_code"], lookup: false },
+/**
+ * What each named provider config can do, for sandbox simulation. Where a built-in adapter exists,
+ * the simulation offers the same methods, SIM lookup and notice as that adapter in live mode: none of
+ * them has a SIM lookup, and only Africa's Talking can send the "reply NO" notice. So sandbox shows
+ * the same simEpochStatus (`unknown`), caps and notices as production. Not simulated: the vendor's
+ * code length (every sandbox code is "000000") and its own attempt or expiry rules.
+ */
+const KNOWN: Record<string, { methods: Method[]; lookup: boolean; notice: boolean }> = {
+  twilio: { methods: ["sms_code"], lookup: false, notice: false }, // twilioVerify()
+  vonage: { methods: ["sms_code"], lookup: false, notice: false }, // vonageVerify()
+  sinch: { methods: ["sms_code"], lookup: false, notice: false }, // sinchVerification()
+  africastalking: { methods: ["sms_code", "mo_sms", "missed_call"], lookup: false, notice: true }, // africastalking()
+  // No built-in adapter yet.
+  firebase_pnv: { methods: ["carrier_silent"], lookup: false, notice: false },
+  telnyx: { methods: ["sms_code"], lookup: false, notice: true },
+  whatsapp: { methods: ["whatsapp_reverse", "whatsapp_code"], lookup: false, notice: true },
 };
 
 export function knownProviderNames(): string[] {
@@ -165,7 +180,7 @@ export function knownProviderNames(): string[] {
 export function simulateConfig(cfg: ProviderConfig): Provider | null {
   const k = KNOWN[cfg.name];
   if (!k) return null;
-  const opts: Parameters<typeof fakeProvider>[0] = { name: cfg.name, methods: k.methods };
+  const opts: Parameters<typeof fakeProvider>[0] = { name: cfg.name, methods: k.methods, notice: k.notice };
   if (k.lookup) opts.lookup = () => ({ lastSimChangeAt: null });
   return fakeProvider(opts);
 }

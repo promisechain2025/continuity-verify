@@ -2,7 +2,7 @@
   "name": "continuity-example-express",
   "private": true,
   "type": "module",
-  "scripts": { "start": "tsx server.ts", "typecheck": "tsc -p tsconfig.json" },
+  "scripts": { "start": "tsx server.ts", "typecheck": "tsc -p tsconfig.json", "prestart": "node ../ensure-lib.mjs", "pretypecheck": "node ../ensure-lib.mjs" },
   "dependencies": {
     "@promisechain/continuity": "file:../../packages/continuity",
     "express": "^4.21.0"

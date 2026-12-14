@@ -23,7 +23,7 @@ describe("a held first verification still counts as the binding for later verifi
   it("demo2: new device and another account during the 24 h weak hold are new_binding, 72 h, reversible_only", async () => {
     const { clock, run } = demo();
     const a = await run({ context: { purpose: "signup", accountId: "yosief" }, device: { keyHash: "devA" } });
-    expect(a.method).toBe("whatsapp_code");
+    expect(a.method).toBe("sms_code");
     expect(a.r).toMatchObject({ verified: true, hold: { active: true, reasons: ["weak_first_proof"] } });
 
     const b = await run({ context: { purpose: "step_up", accountId: "yosief" }, device: { keyHash: "devA" } });

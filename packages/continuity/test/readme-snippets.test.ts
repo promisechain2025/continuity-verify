@@ -100,9 +100,11 @@ describe("README snippets", () => {
         // in vitest.config.ts, so this runs without a prior build.
         await import(pathToFileURL(join(dir, "quickstart-probe.ts")).href);
         const { s, r } = (globalThis as any).__quickstart;
-        expect(s.method).toBe("whatsapp_code");
+        // The simulated Twilio config does what twilioVerify() does live: SMS code only, no lookup.
+        expect(s.method).toBe("sms_code");
         expect(s.next).toMatchObject({ type: "enter_code" });
         expect(r.verified).toBe(true);
+        expect(r.simEpochStatus).toBe("unknown");
         expect(r.hold).toMatchObject({ active: true, reason: "weak_first_proof" });
       } finally {
         rmSync(dir, { recursive: true, force: true });

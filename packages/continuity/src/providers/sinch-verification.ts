@@ -25,9 +25,13 @@ import { makeHttpClient, providerError, redact } from "./http.js";
  * app's minimum auth level is set to signed requests, this adapter will be refused (mapped to PROVIDER_ERROR).
  * Sinch generates, sends and checks the code. No `sendNotice`, no SIM lookup, no callbacks.
  *
- * One wrong code ends it: in the live test (2026-12-09) a wrong code got error 40003 and Sinch then marked the
- * verification FAIL, so the right code sent afterwards was refused. The library still counts that as one wrong
- * attempt and leaves the verification open; the app should start a new verification after a wrong Sinch code.
+ * A wrong code (error 40003) is { ok: false } and the verification stays open: Sinch's docs call a wrong code an
+ * expected result, not a failure of the verification, and leave the attempt limit to the app (the router's
+ * maxAttempts). A FAIL, DENIED or ABORTED status is terminal at Sinch (attempts used up, expired or cancelled), so it
+ * throws TOO_MANY_ATTEMPTS, as Vonage's "expired" does: the router closes the verification and stops calling Sinch.
+ * Live-tested 2026-12-14 (US number, 10-minute expiry): a wrong code got HTTP 400 / 40003 and the status stayed PENDING;
+ * the right code about 8 minutes after start got SUCCESSFUL. (0.4.0 said one wrong code ends a Sinch verification; the
+ * FAILs behind that came from Sinch's old default expiry of about 20 seconds.)
  */
 
 export const SINCH_VERIFICATION_BASE_URL = "https://verification.api.sinch.com/verification/v1";
@@ -199,7 +203,15 @@ export function sinchVerification(cfg: SinchVerificationConfig): SinchVerificati
       if (r.ok) {
         const status = (r.body as { status?: unknown } | undefined)?.status;
         if (status === "ERROR") throw providerError(NAME, "PROVIDER_ERROR", "Sinch could not complete the verification (ERROR)");
-        // FAIL, PENDING, DENIED and ABORTED are all "not verified".
+        // FAIL, DENIED and ABORTED are terminal at Sinch: no later code can pass.
+        if (status === "FAIL" || status === "DENIED" || status === "ABORTED") {
+          throw providerError(
+            NAME,
+            "TOO_MANY_ATTEMPTS",
+            `Sinch ended this verification (${status}: attempts used up, expired or cancelled); start a new one`,
+          );
+        }
+        // PENDING (or anything unknown) is "not verified" and still open.
         return { ok: status === "SUCCESSFUL" };
       }
       const { code: ec } = sinchError(r.body);

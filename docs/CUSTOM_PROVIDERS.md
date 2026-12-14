@@ -33,6 +33,7 @@ Most providers need only `name`, `methods`, `start` and `check`.
 ### `check`: what it must do
 
 - Return `{ ok: true }` only for the right code. A wrong code is `{ ok: false }`, not an error. The router counts attempts (5 per verification); the vendor may count too.
+- If the vendor has **ended** the verification and will refuse every later code (its own attempt limit, or its expiry), throw `ContinuityError("TOO_MANY_ATTEMPTS")`. The router then closes it and stops calling you, instead of offering attempts the vendor will refuse.
 - Return `{ ok: false }` for a missing code, a non-numeric code, or an unknown reference, without calling the vendor when possible.
 - Do not retry a lost response on `check`: the code may already have been accepted.
 - Make a code one-time use.
@@ -140,7 +141,7 @@ const v = new Continuity({
   providers: [
     myGateway, // covers +1 only, cheapest there
     twilioVerify({ accountSid: "AC" + "0".repeat(32), authToken: "…", prefixes: ["+44", "+49"], cost: { sms_code: 0.05 } }),
-    vonageVerify({ apiKey: "abcd1234", apiSecret: "…", cost: { sms_code: 0.06 } }), // worldwide, used where the others do not cover
+    vonageVerify({ apiKey: "abcd1234", apiSecret: "…", brand: "YourApp", cost: { sms_code: 0.06 } }), // worldwide; brand is shown in the SMS
   ],
 });
 ```

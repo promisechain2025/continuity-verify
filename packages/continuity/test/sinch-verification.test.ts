@@ -170,14 +170,15 @@ describe("sinchVerification: check", () => {
     expect(m.calls[0]!.json).toEqual({ method: "sms", sms: { code: "123456" } });
   });
 
-  it("FAIL, PENDING, DENIED, ABORTED and a wrong code (40003) are { ok: false }; so is an unknown id (40400)", async () => {
-    for (const s of ["FAIL", "PENDING", "DENIED", "ABORTED"]) {
-      const m = mockFetch([report(s)]);
-      await expect(sinchVerification(cfg(m.fn)).check!(req("000000"))).resolves.toEqual({ ok: false });
-    }
-    for (const reply of [err(400, 40003, "Invalid identity or code."), err(404, 40400, "Requested resource was not found."), jsonRes(404, {})]) {
+  it("PENDING, a wrong code (40003) and an unknown id (40400, 404) are { ok: false }; FAIL, DENIED and ABORTED throw TOO_MANY_ATTEMPTS", async () => {
+    for (const reply of [report("PENDING"), err(400, 40003, "Invalid identity or code."), err(404, 40400, "Requested resource was not found."), jsonRes(404, {})]) {
       const m = mockFetch([reply]);
       await expect(sinchVerification(cfg(m.fn)).check!(req("000000"))).resolves.toEqual({ ok: false });
+    }
+    // Terminal at Sinch: no later code can pass.
+    for (const st of ["FAIL", "DENIED", "ABORTED"]) {
+      const m = mockFetch([report(st)]);
+      await expect(sinchVerification(cfg(m.fn)).check!(req("000000"))).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS", provider: "sinch-verification" });
     }
   });
 
@@ -222,15 +223,38 @@ describe("sinchVerification through the router (live mode, mocked Sinch)", () =>
     expect(m.calls).toHaveLength(2);
   });
 
-  it("a wrong code then FAIL: the wrong code is refused, and the right code afterwards is refused too (Sinch ends the verification)", async () => {
+  it("a wrong code (40003) keeps the verification open; the right code afterwards verifies", async () => {
+    const m = mockFetch([started(), err(400, 40003, "Invalid identity or code."), report("SUCCESSFUL")]);
+    const clock = createTestClock();
+    const v = new Continuity({ mode: "live", providers: [sinchVerification(cfg(m.fn))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
+    const s = await v.start(US, { appId: "demo", context: { purpose: "signup" } });
+    const wrong = await v.check(s.id, { code: "0000" });
+    expect(wrong.verified).toBe(false);
+    expect(wrong.attemptsLeft).toBe(4);
+    expect((await v.check(s.id, { code: "1234" })).verified).toBe(true);
+    expect(m.calls.map((c) => c.method)).toEqual(["POST", "PUT", "PUT"]);
+  });
+
+  it("a FAIL status closes the verification: TOO_MANY_ATTEMPTS, and later checks don't call Sinch", async () => {
     const m = mockFetch([started(), err(400, 40003, "Invalid identity or code."), report("FAIL")]);
     const clock = createTestClock();
     const v = new Continuity({ mode: "live", providers: [sinchVerification(cfg(m.fn))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
     const s = await v.start(US, { appId: "demo", context: { purpose: "signup" } });
-    expect((await v.check(s.id, { code: "000000" })).verified).toBe(false);
-    const r = await v.check(s.id, { code: "1234" });
-    expect(r.verified).toBe(false);
-    expect(r.attemptsLeft).toBe(3);
+    expect((await v.check(s.id, { code: "0000" })).attemptsLeft).toBe(4);
+    await expect(v.check(s.id, { code: "1234" })).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
+    await expect(v.check(s.id, { code: "1234" })).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
+    await expect(v.check(s.id)).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
     expect(m.calls.map((c) => c.method)).toEqual(["POST", "PUT", "PUT"]);
+  });
+
+  it("a PENDING answer keeps the verification open", async () => {
+    const m = mockFetch([started(), report("PENDING"), report("SUCCESSFUL")]);
+    const clock = createTestClock();
+    const v = new Continuity({ mode: "live", providers: [sinchVerification(cfg(m.fn))], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
+    const s = await v.start(US, { appId: "demo", context: { purpose: "signup" } });
+    const first = await v.check(s.id, { code: "1111" });
+    expect(first.verified).toBe(false);
+    expect(first.attemptsLeft).toBe(4);
+    expect((await v.check(s.id, { code: "1234" })).verified).toBe(true);
   });
 });

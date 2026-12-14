@@ -2,7 +2,7 @@
   "name": "continuity-example-nextjs",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "next dev", "build": "next build", "typecheck": "tsc -p tsconfig.json" },
+  "scripts": { "dev": "next dev", "build": "next build", "typecheck": "tsc -p tsconfig.json", "predev": "node ../ensure-lib.mjs", "prebuild": "node ../ensure-lib.mjs", "pretypecheck": "node ../ensure-lib.mjs" },
   "dependencies": {
     "@promisechain/continuity": "file:../../packages/continuity",
     "next": "^15.0.0",

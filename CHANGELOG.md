@@ -4,11 +4,39 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+Fixes from the third review of 0.4.0 (2026-12-14). These change behaviour callers can see, so the next release is 0.5.0, not a patch.
+
+### Changed
+- **A missed call now ranks below an SMS code, and comes after it in the ladder.** Its only proof is the caller ID in the provider's callback, which can be spoofed. `METHOD_STRENGTH.missed_call` is 0 (was 2), and `LADDER` ends `... flash_call, sms_code, missed_call`: a missed call is used only when an SMS code can't be (the prefix's SMS budget is spent, or the user excluded SMS), it never raises the no-downgrade floor, and an account that holds an SMS code or better is not offered one. Before, a missed call was preferred over SMS and then became the account's strongest factor, so a later SMS code was refused with `DOWNGRADE_REFUSED`. When the SMS budget is spent and a missed call is already in flight for the number, the router still falls back to another inbound flow rather than refusing.
+  - **Stored bindings are not migrated.** This applies to bindings written from this release on. A binding that 0.4.0 wrote after a missed call keeps strength 2, so on that account a step-up from another device is still refused SMS (`DOWNGRADE_REFUSED`), and no later proof lowers it (a `new_binding` or `reuse` keeps the stored `strongest`). The app can clear it only by deleting that binding from its store. Only the Africa's Talking adapter offered missed calls (with `voiceNumber`), and it was not live-tested.
+- **Sinch: terminal statuses close the verification; a wrong code does not.** A `FAIL`, `DENIED` or `ABORTED` status now throws `TOO_MANY_ATTEMPTS` (as Vonage's closed request does), so the router closes the verification and stops calling Sinch; before, it answered `{ ok: false }` and kept offering attempts Sinch would refuse. A wrong code (error 40003) stays `{ ok: false }` with the verification open, and the router's `maxAttempts` applies.
+- **Correction to 0.4.0's notes: one wrong code does not end a Sinch verification.** Live test on 2026-12-14 (US number, 10-minute expiry): a wrong code `0000` got HTTP 400 `errorCode 40003` and the status stayed `PENDING` (checked at once and 6 minutes later); the right code then got HTTP 200 `SUCCESSFUL` about 8 minutes after start. The `FAIL`s seen on 2026-12-09 came from Sinch's old default expiry of about 20 seconds (fixed in 0.4.0). This matches Sinch's documentation, which calls a wrong code an expected result, not a failure of the verification.
+- **A closed verification reports `attemptsLeft: 0`** (before, a record closed by the provider could still show attempts left).
+- **Sandbox simulation of a named config has the real adapter's methods, SIM lookup and notice.** `{ name: "twilio" }`, `"vonage"` and the new `"sinch"` simulate an SMS code only, with no SIM lookup and no notice; `"africastalking"` keeps SMS code, MO-SMS, missed call and the notice, without a lookup. Before, the simulation had a lookup and notices (and WhatsApp for Twilio), so sandbox showed `simEpochStatus: "unchanged"`, caps reaching `normal` and a "reply NO" notice that production never would. The quickstart now starts with `sms_code` instead of `whatsapp_code`. Not simulated: vendor code lengths (every sandbox code is `000000`) and vendor attempt or expiry rules.
+- **Examples:**
+  - they build the library when `dist/` is missing or older than `src/` (npm and pnpm; Yarn 2+ skips `pre*` scripts, see `examples/README.md`);
+  - they map every error code to a fitting HTTP status (`DOWNGRADE_REFUSED` 403, `PROOF_MISMATCH` 400, `NO_PROVIDER_FOR_ROUTE` 422, `PROVIDER_ERROR` 502, `BREAKER_OPEN` 503, `TOO_MANY_ATTEMPTS` 410 as "closed, start over"; before, most of these were 500 and `TOO_MANY_ATTEMPTS` was 429);
+  - they send `Retry-After` when the library gives one;
+  - the live snippets pass `verifySid`, so the SMS is not branded "Continuity".
+
 ### Added
 - **Africa's Talking: Ethiopia (`+251`) is in the default prefixes.** `africastalking()` now covers `+251` by default, next to `+254`, `+234`, `+256`, `+255`, `+250`, `+265`, `+260` and `+233`. Override with `prefixes` as before. Africa's Talking lists Ethiopia for bulk SMS (https://help.africastalking.com/en/articles/2727792-which-countries-are-africa-s-talking-products-in). The adapter is still not live-tested.
 
-### Documentation
+### Docs
 - **Sinch Verification: live-verified to Ethiopia.** On 2026-12-13 the Sinch adapter was live-verified end to end through the router to an Ethiopian number (`+251`): start accepted, 4-digit code, report `SUCCESSFUL`, check `verified: true`. The earlier live verification (2026-12-09) was to a US number.
+- Corrected overclaims:
+  - the package headline no longer lists SIM-change holds as on by default without a lookup;
+  - "every item is on by default" now notes the items that need something you supply;
+  - the READMEs say that with Twilio, Vonage or Sinch alone an SMS code is the only method;
+  - the pumping-breaker text no longer says notices are kept within the budget (they count against it but are always sent, since a notice is the owner's veto);
+  - `DESIGN.md` says what the library does today next to the "always with a SIM-swap lookup" design row.
+- `AI_AGENT_GUIDE.md`, `llms.txt` and `llms-full.txt` state what each built-in adapter turns on (no adapter has a SIM lookup; only Africa's Talking sends the notice), and list more common mistakes:
+  - missing `verifySid` or `brand`;
+  - promising SIM-swap protection with Twilio, Vonage or Sinch alone;
+  - mapping every error to 500.
+- `CUSTOM_PROVIDERS.md`: a provider whose vendor has ended the verification throws `TOO_MANY_ATTEMPTS`.
+- The `twilio-verify-alternative` npm keyword is removed: Continuity runs on top of a provider such as Twilio Verify, it does not replace it.
+- Install notes say the package is ESM only, and that `require()` needs Node 20.19+ or 22.12+.
 
 ## [0.4.0] - 2026-12-09 (pre-release)
 
@@ -16,12 +44,12 @@ Released as **0.4.0**: it changes behaviour that callers can see, so it is not a
 
 ### Changed
 - **Sinch Verification: the start request now sets how long the code is valid.** `sinchVerification({ expiry })` sends `smsOptions: { expiry: "HH:MM:SS" }` on every start. Default 10 minutes (`"00:10:00"`); accepts `HH:MM:SS` or whole minutes, 30 seconds to 1 hour. Without it, a live test on 2026-12-09 saw Sinch mark the verification "Expired" about 20 seconds after start, so real codes were refused.
-- **`next.length` now comes from the provider when it knows the code length.** `ProviderStartResult` has an optional `codeLength`. Sinch reports 4 (its default SMS code is 4 digits; configurable with `sinchVerification({ codeLength })`), Vonage and Africa's Talking report their `codeLength`, and Twilio reports the configured `codeLength` or the `code_length` of the service it finds by name. Otherwise the hint stays `policy.codeLength` (6). The provider conformance kit accepts the new key. Sinch ends a verification after one wrong code (40003, then status `FAIL`); the adapter notes say the app should start a new verification.
+- **`next.length` now comes from the provider when it knows the code length.** `ProviderStartResult` has an optional `codeLength`. Sinch reports 4 (its default SMS code is 4 digits; configurable with `sinchVerification({ codeLength })`), Vonage and Africa's Talking report their `codeLength`, and Twilio reports the configured `codeLength` or the `code_length` of the service it finds by name. Otherwise the hint stays `policy.codeLength` (6). The provider conformance kit accepts the new key. Sinch ends a verification after one wrong code (40003, then status `FAIL`); the adapter notes say the app should start a new verification. *(Corrected in Unreleased: live-tested, a wrong code leaves it open.)*
 
 ### Documentation
 - **Easier for AI assistants and search engines to find and describe correctly.** Added `llms.txt` (repo root, and shipped in the npm package) and `llms-full.txt` with a condensed API; [`docs/AI_AGENT_GUIDE.md`](docs/AI_AGENT_GUIDE.md), a short guide to paste into an AI coding agent's instructions; [`docs/COMPARISON.md`](docs/COMPARISON.md), an honest comparison with SMS OTP / Twilio Verify, passkeys/WebAuthn and TOTP apps; and tiny runnable examples for Express, Next.js route handlers and Fastify under [`examples/`](examples). Both READMEs gain a "What problem does this solve, and when to use it" section near the top, linking these files.
 - **package.json:** sharper `description` and more keywords (for example `sms-otp-alternative`, `2fa`, `account-takeover`, `twilio-verify-alternative`, `sinch`, `vonage`). `homepage`, `repository` and `bugs` were already set.
-- **Provider status labels in both READMEs (the package README is the npm page) and the docs.** The "mock-tested only" wording is replaced by per-provider labels: Twilio Verify stays **live-verified once (2026-12-08, trial)**; Sinch Verification is **live-verified (2026-12-09)** (end to end through the router to a real US number; a wrong code ends a Sinch verification, and the default code expiry sent to Sinch is 10 minutes); Vonage Verify is **contract- and conformance-tested; live test pending**; Africa's Talking is **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**.
+- **Provider status labels in both READMEs (the package README is the npm page) and the docs.** The "mock-tested only" wording is replaced by per-provider labels: Twilio Verify stays **live-verified once (2026-12-08, trial)**; Sinch Verification is **live-verified (2026-12-09)** (end to end through the router to a real US number; a wrong code ends a Sinch verification *(corrected in Unreleased: it does not)*, and the default code expiry sent to Sinch is 10 minutes); Vonage Verify is **contract- and conformance-tested; live test pending**; Africa's Talking is **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**.
 
 ### Breaking
 - **Providers need an explicit `mode`.** `new Continuity({ providers: [...] })` with no `mode` now throws `INVALID_CONFIG`, for plain provider configs too (`{ name: "twilio", ... }`), which used to run the simulator where `000000` verifies any number. Pass `mode: "sandbox"` to test and `mode: "live"` in production. With no providers, no `mode` is still the sandbox.

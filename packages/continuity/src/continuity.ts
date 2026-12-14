@@ -267,21 +267,23 @@ export class Continuity {
     //    verifications in flight for one number can't be told apart. The first claims the
     //    number; a later one uses another method, or is refused.
     let smsReserved = false;
+    let breakerTripped = false;
     let missedCallBlocked = false;
     let missedCallClaimed = false;
+    // On a tripped prefix, never refuse while a reverse flow exists, even one the user asked to skip.
+    const reverseFallback = () =>
+      candidates(true).filter(
+        (c) => REVERSE_METHODS.includes(c.method) && !(missedCallBlocked && c.method === "missed_call"),
+      );
     for (;;) {
       const method = list[0]!.method;
       if (method === "sms_code" && !smsReserved) {
         smsReserved = true;
         if (await this.breakerReserve(prefix, magic, now)) {
+          breakerTripped = true;
           await this.emitBreaker(prefix, now);
           list = list.filter((c) => c.method !== "sms_code");
-          if (list.length === 0) {
-            // Never refuse while a reverse flow exists, even one the user asked to skip.
-            list = candidates(true).filter(
-              (c) => REVERSE_METHODS.includes(c.method) && !(missedCallBlocked && c.method === "missed_call"),
-            );
-          }
+          if (list.length === 0) list = reverseFallback();
           if (list.length === 0) {
             throw new ContinuityError(
               "BREAKER_OPEN",
@@ -297,6 +299,7 @@ export class Continuity {
         if (claims > 1) {
           missedCallBlocked = true;
           list = list.filter((c) => c.method !== "missed_call");
+          if (list.length === 0 && breakerTripped) list = reverseFallback();
           if (list.length === 0) {
             throw new ContinuityError("RATE_LIMITED", "a missed-call verification is already in flight for this number", {
               retryAfter: Math.ceil((this.policy.expiryMinutes * 60_000 + PROOF_GRACE_MS) / 1000),
@@ -1127,7 +1130,7 @@ export class Continuity {
       simEpochStatus: rec.simEpochStatus ?? "unknown",
       hold,
       riskCaps: this.caps(rec, verified, reasons),
-      attemptsLeft: Math.max(0, this.policy.maxAttempts - rec.attempts),
+      attemptsLeft: rec.status === "failed" ? 0 : Math.max(0, this.policy.maxAttempts - rec.attempts),
     };
     // "pending": check again. A proved record is still being finalized (by a parallel check).
     if (rec.status === "proved" || (rec.status === "pending" && !CODE_METHODS.includes(rec.method))) {

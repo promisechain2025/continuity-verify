@@ -109,7 +109,8 @@ describe("F2: reverse proofs can be phished or spoofed", () => {
 describe("F3: one missed-call verification in flight per number", () => {
   it("a second start for the number does not get a missed call, so the victim's call proves the victim's own", async () => {
     const { v } = mk([fakeMoSms(), fakeSms()]);
-    const sV = await v.start(KE, { appId: "wallet", device: { keyHash: K_VICTIM }, exclude: ["mo_sms"] });
+    // A missed call comes after the SMS code in the ladder, so the victim's start excludes SMS to get one.
+    const sV = await v.start(KE, { appId: "wallet", device: { keyHash: K_VICTIM }, exclude: ["mo_sms", "sms_code"] });
     expect(sV.method).toBe("missed_call");
     const sA = await v.start(KE, { appId: "other-app", device: { keyHash: K_ATTACKER }, exclude: ["mo_sms"] });
     expect(sA.method).not.toBe("missed_call");
