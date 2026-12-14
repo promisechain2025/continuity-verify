@@ -4,7 +4,9 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
-Fixes from the third review of 0.4.0 (2026-12-14). These change behaviour callers can see, so the next release is 0.5.0, not a patch.
+## [0.5.0] - 2026-12-14 (pre-release)
+
+Released as **0.5.0**: fixes from the third review of 0.4.0 (2026-12-14) that change behaviour callers can see, so it is not a patch. Also includes the Africa's Talking Ethiopia (`+251`) prefix. See *Upgrading from 0.4* below.
 
 ### Changed
 - **A missed call now ranks below an SMS code, and comes after it in the ladder.** Its only proof is the caller ID in the provider's callback, which can be spoofed. `METHOD_STRENGTH.missed_call` is 0 (was 2), and `LADDER` ends `... flash_call, sms_code, missed_call`: a missed call is used only when an SMS code can't be (the prefix's SMS budget is spent, or the user excluded SMS), it never raises the no-downgrade floor, and an account that holds an SMS code or better is not offered one. Before, a missed call was preferred over SMS and then became the account's strongest factor, so a later SMS code was refused with `DOWNGRADE_REFUSED`. When the SMS budget is spent and a missed call is already in flight for the number, the router still falls back to another inbound flow rather than refusing.
@@ -37,6 +39,13 @@ Fixes from the third review of 0.4.0 (2026-12-14). These change behaviour caller
 - `CUSTOM_PROVIDERS.md`: a provider whose vendor has ended the verification throws `TOO_MANY_ATTEMPTS`.
 - The `twilio-verify-alternative` npm keyword is removed: Continuity runs on top of a provider such as Twilio Verify, it does not replace it.
 - Install notes say the package is ESM only, and that `require()` needs Node 20.19+ or 22.12+.
+
+### Upgrading from 0.4
+- **Missed call:** with a provider that offers missed calls (Africa's Talking with `voiceNumber`), new verifications use an SMS code first; a missed call is used only when SMS can't be. If you relied on missed calls to avoid SMS cost, expect more SMS sends. Bindings that 0.4.0 wrote after a missed call keep strength 2 (see above); delete such a binding from your store to clear it.
+- **Sinch:** a `FAIL`, `DENIED` or `ABORTED` status now throws `TOO_MANY_ATTEMPTS` from `check`; handle it like Vonage's (start a new verification). A wrong code still returns `verified: false` with attempts left.
+- **Sandbox:** a named config such as `{ name: "twilio" }` now starts with `sms_code`, reports `simEpochStatus: "unknown"`, keeps caps `reduced` and sends no notice (except `"africastalking"`). Tests that expected `whatsapp_code`, `"unchanged"`, `normal` caps or a notice from a simulated Twilio or Vonage need updating.
+- **Africa's Talking:** `+251` (Ethiopia) is now covered by default; pass `prefixes` to keep the old list.
+- No API removals. `METHOD_STRENGTH.missed_call` is 0 and `LADDER` order changed, if you read those constants.
 
 ## [0.4.0] - 2026-12-09 (pre-release)
 
