@@ -296,7 +296,7 @@ Full guide, with a 40-line in-house SMS gateway example: [`docs/CUSTOM_PROVIDERS
 |---|---|---|
 | `twilioVerify()` (Twilio Verify v2) | `sms_code` | **live-verified once** (2026-12-08: one real SMS, `verified: true`, trial account) |
 | `vonageVerify()` (Vonage Verify v2) | `sms_code` | **contract- and conformance-tested; live test pending** |
-| `sinchVerification()` (Sinch Verification, SMS) | `sms_code` | **live-verified (2026-12-09)**: end to end through the router to a real US number. A wrong code ends a Sinch verification, so start a new one after a wrong code. The default code expiry sent to Sinch is now 10 minutes. |
+| `sinchVerification()` (Sinch Verification, SMS) | `sms_code` | **live-verified (2026-12-09)**: end to end through the router to a real US number. A wrong code ends a Sinch verification, so start a new one after a wrong code. The default code expiry sent to Sinch is now 10 minutes. Also live-verified to an Ethiopian number (+251) on 2026-12-13, end to end through the router. |
 | `africastalking()` | `sms_code`, `mo_sms`, `missed_call` | **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers** |
 
 MessageBird is not included: its old Verify API serves only existing MessageBird accounts, and Bird (its rebrand) has a different API. See the CHANGELOG.

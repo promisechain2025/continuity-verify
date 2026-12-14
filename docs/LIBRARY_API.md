@@ -169,7 +169,7 @@ const v = new Continuity({
 | `store?` | where SMS codes are kept (as a keyed hash) between start and check. **Required when `sandbox: false`**, and it must declare `persistent: true` (the router's live store works): a code held in one process's memory can't be checked by another instance. Default with `sandbox: true`: process memory |
 | `codeTtlMinutes?`, `codeLength?` | default 10 and 6; keep in step with `policy.expiryMinutes` and `policy.codeLength` |
 | `codeMessage?` | `(code, ttlMinutes) => string` for the SMS text |
-| `prefixes?`, `cost?` | routing coverage (default: +254, +234, +256, +255, +250, +265, +260, +233) and per-method cost |
+| `prefixes?`, `cost?` | routing coverage (default: +254, +234, +256, +255, +250, +265, +260, +233, +251) and per-method cost |
 | `maxRetries?`, `timeoutMs?`, `retryBackoffMs?` | default 2 retries, 10 s timeout, 250 ms backoff doubling. A send is retried only if it never reached AT (connection refused, host not found, DNS failure, network unreachable, connect timeout) or on HTTP 429 |
 | `onDeliveryReport?` | called for each delivery-report callback |
 
@@ -272,7 +272,7 @@ Limits: no `sendNotice`, no SIM lookup, no webhook; Silent Authentication, Whats
 
 ### 8d. Sinch Verification adapter, SMS (live-verified 2026-12-09)
 
-`sinchVerification({ applicationKey, applicationSecret, expiry?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: live-verified (2026-12-09)**: end to end through the router to a real US number, with the 10-minute `expiry` below; start and report both succeeded and the check returned `verified: true`. Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
+`sinchVerification({ applicationKey, applicationSecret, expiry?, codeLength?, locale?, prefixes?, cost?, maxRetries? })` runs `sms_code` through the Sinch Verification API (`POST https://verification.api.sinch.com/verification/v1/verifications` with `method: "sms"`, then `PUT .../verifications/id/{id}` with the code). Sinch generates, sends and checks the code. **Status: live-verified (2026-12-09)**: end to end through the router to a real US number, with the 10-minute `expiry` below; start and report both succeeded and the check returned `verified: true`. Also live-verified to an Ethiopian number (+251) on 2026-12-13, end to end through the router. Docs used: <https://developers.sinch.com/docs/verification/api-reference/verification>, the report endpoint <https://developers.sinch.com/docs/verification/api-reference/verification/verifications-report/reportverificationbyid> and the spec <https://developers.sinch.com/_bundle/docs/verification/api-reference/verification.json?download>. The start request is retried only if it never reached the vendor, or on HTTP 429; never after a timeout, a reset or a 5xx, so a lost response can't cause a second SMS.
 
 | Sinch answer | Library error |
 |---|---|

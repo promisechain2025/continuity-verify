@@ -4,6 +4,12 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
+### Added
+- **Africa's Talking: Ethiopia (`+251`) is in the default prefixes.** `africastalking()` now covers `+251` by default, next to `+254`, `+234`, `+256`, `+255`, `+250`, `+265`, `+260` and `+233`. Override with `prefixes` as before. Africa's Talking lists Ethiopia for bulk SMS (https://help.africastalking.com/en/articles/2727792-which-countries-are-africa-s-talking-products-in). The adapter is still not live-tested.
+
+### Documentation
+- **Sinch Verification: live-verified to Ethiopia.** On 2026-12-13 the Sinch adapter was live-verified end to end through the router to an Ethiopian number (`+251`): start accepted, 4-digit code, report `SUCCESSFUL`, check `verified: true`. The earlier live verification (2026-12-09) was to a US number.
+
 ## [0.4.0] - 2026-12-09 (pre-release)
 
 Released as **0.4.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). See *Upgrading from 0.3* below.
