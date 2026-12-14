@@ -79,7 +79,7 @@ Runnable minimal servers: [`examples/express`](../examples/express), [`examples/
 - With several providers, the router uses the cheapest one that offers the chosen method and covers the number (`prefixes`, `cost`).
 - Testing status of the built-in adapters (keep this wording when you describe them):
   - Twilio Verify: **live-verified once (2026-12-08, trial)**.
-  - Sinch Verification: **live-verified (2026-12-09)**. Sinch ends a verification after one wrong code; the router closes it too (`attemptsLeft: 0`, then `TOO_MANY_ATTEMPTS`), so start a new one. The adapter sends a 10-minute code expiry by default. Sinch's SMS code is 4 digits, and `next.length` reports 4.
+  - Sinch Verification: **live-verified (2026-12-09)**. A wrong code leaves a Sinch verification open (the router's 5-attempt limit applies); a `FAIL`, `DENIED` or `ABORTED` status closes it and `check` throws `TOO_MANY_ATTEMPTS`: start a new one then. The adapter sends a 10-minute code expiry by default. Sinch's SMS code is 4 digits, and `next.length` reports 4.
   - Vonage Verify: **contract- and conformance-tested; live test pending**.
   - Africa's Talking: **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers**.
 
@@ -117,4 +117,4 @@ New-device, new-account and weak-proof holds, no-downgrade, rate limits and the 
 9. **Expecting a code length of 6 everywhere.** Use `next.length` (Sinch's default is 4).
 10. **Omitting `verifySid` (Twilio) or `brand` (Vonage).** The default name in the SMS is "Continuity", not your app's.
 11. **Promising SIM-swap protection with Twilio, Vonage or Sinch alone.** None of them gives the router a SIM lookup; see the table above.
-12. **Mapping every `ContinuityError` to HTTP 500.** `DOWNGRADE_REFUSED` (403), `PROOF_MISMATCH` (400), `BREAKER_OPEN` (503) and `RATE_LIMITED` (429, with `retryAfter`) are expected outcomes; the examples show a full mapping.
+12. **Mapping every `ContinuityError` to HTTP 500.** `DOWNGRADE_REFUSED` (403), `PROOF_MISMATCH` (400), `BREAKER_OPEN` (503), `RATE_LIMITED` (429, with `retryAfter`) and `TOO_MANY_ATTEMPTS` (410: closed, start a new verification) are expected outcomes; the examples show a full mapping.

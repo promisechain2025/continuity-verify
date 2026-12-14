@@ -74,7 +74,7 @@ Most apps verify phone numbers the same way: send an SMS code, check it, done. T
 
 ## Security measures
 
-Every item below is computed by the router and on by default. Your app applies the resulting `hold` and `riskCaps`. The policy values can be tuned ([`docs/LIBRARY_API.md` §6](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md)).
+Every item below is computed by the router and on by default, except where it says it needs something you supply (a SIM-swap lookup, or a provider that can send the notice). Your app applies the resulting `hold` and `riskCaps`. The policy values can be tuned ([`docs/LIBRARY_API.md` §6](https://github.com/promisechain2025/continuity-verify/blob/main/docs/LIBRARY_API.md)).
 
 **Account takeover**
 - **SIM-change hold** (72 h, `reversible_only` caps) when a SIM-swap lookup reports the SIM changed after the number was bound. None of the built-in adapters has a lookup yet, so you supply one; without it `simEpochStatus` is `unknown` and caps stay `reduced`. A lookup error also means `unknown`, never `unchanged`.
@@ -83,7 +83,7 @@ Every item below is computed by the router and on by default. Your app applies t
 - **Weak-proof hold** (24 h, `reduced` caps) after an SMS or WhatsApp code, and after a reverse proof (reverse WhatsApp, MO-SMS, missed call), unless it is the bound device of the same account proving the number again. A code can be read out, a prefilled message or a call can be phished, and caller ID can be spoofed; a clean SIM lookup doesn't change that.
 - **"Reply NO" on every held claim:** each hold sends a notice where the provider can (Africa's Talking and the sandbox; with Twilio Verify, Vonage or Sinch, listen for `hold.started` and notify the user yourself), and a bare NO ("no", "nope", "not me") from the number vetoes every claim still held on it, in every app. Replies such as "No, it was me" don't. The device bound before a claim can also reject it while it is held (`existingDeviceRejected`). Clearing and vetoing are settled once: the first one wins.
 - **Device-unknown hold** (24 h) when a bound number is re-verified and the binding has no device key (the app never passed one). If the binding has a key and a verification leaves it out, that is a new binding (72 h).
-- **No downgrade:** an account never gets a weaker proof than its strongest one, and a typed code is never accepted in place of a reverse or silent proof. A missed call ranks **below** an SMS code, because caller ID can be spoofed: an account that holds an SMS code or better is not offered one, and a missed call never raises the floor.
+- **No downgrade:** an account never gets a weaker proof than its strongest one, and a typed code is never accepted in place of a reverse or silent proof. A missed call ranks **below** an SMS code, because caller ID can be spoofed: it comes after SMS in the ladder (a fallback when SMS can't be used), an account that holds an SMS code or better is not offered one, and a missed call never raises the floor.
 - **Damage caps** the app applies during a hold: no new payees, no credential changes, and a daily value limit.
 - **Signup only:** `purpose: "recovery"` is refused and sends nothing, because a phone number alone is not a safe recovery factor.
 - **Roaming rule:** a network change abroad only lowers caps; inside the home country (a likely port) it is a hold.
@@ -125,7 +125,7 @@ const s = await v.start("+15551234567", {
 // committed (see below): s.method === "reuse", and nothing is sent.
 ```
 
-`reuse` starts only once the binding is committed: the first verification's hold must have ended and your app must call `check` on that verification again (it does that anyway to learn the hold has cleared). While a first verification is still held it counts as a provisional binding, which never enables `reuse`. Without `device.keyHash` the router cannot recognise a returning device, so every verification goes to a provider and may cost an SMS. The full order the router tries is: reuse, carrier silent check, reverse WhatsApp, WhatsApp code, MO-SMS, missed call, flash call, and SMS code last. A method is used only when a configured provider offers it for that number.
+`reuse` starts only once the binding is committed: the first verification's hold must have ended and your app must call `check` on that verification again (it does that anyway to learn the hold has cleared). While a first verification is still held it counts as a provisional binding, which never enables `reuse`. Without `device.keyHash` the router cannot recognise a returning device, so every verification goes to a provider and may cost an SMS. The full order the router tries is: reuse, carrier silent check, reverse WhatsApp, WhatsApp code, MO-SMS, flash call, SMS code, and a missed call last (caller ID can be spoofed, so it is used only when SMS can't be: the prefix's SMS budget is spent or the user excluded SMS). A method is used only when a configured provider offers it for that number.
 
 ## How it compares
 
@@ -144,7 +144,7 @@ const s = await v.start("+15551234567", {
 - **Add your provider:** follow [`docs/CUSTOM_PROVIDERS.md`](https://github.com/promisechain2025/continuity-verify/blob/main/docs/CUSTOM_PROVIDERS.md) and run the conformance kit. Pull requests for new adapters are welcome.
 - **Report what you find:** live results from other providers and countries help most. Security issues go through [`SECURITY.md`](https://github.com/promisechain2025/continuity-verify/blob/main/SECURITY.md).
 
-**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify (live-verified once, 2026-12-08, trial) and Sinch Verification (live-verified 2026-12-09) have been run against the real services. Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
+**Be clear about the status before you depend on it:** pre-release, not audited, not load-tested. Twilio Verify (live-verified once, 2026-12-08, trial) and Sinch Verification (live-verified 2026-12-09) have been run against the real services. Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers. The built-in adapters cover SMS codes (all four) and MO-SMS and missed call (Africa's Talking); carrier silent checks, WhatsApp and flash calls need an adapter you supply, so until then the savings come from `reuse` and the inbound flows. With Twilio Verify, Vonage or Sinch alone, an SMS code is the only method, so "SMS as the last resort" pays off only through `reuse`. Your app must enforce `hold` and `riskCaps`: the library reports, it does not block users itself.
 
 
 ## The whole API
@@ -167,7 +167,7 @@ const s = await v.start("+15551234567", {
 
 | Rule | Default |
 |---|---|
-| Ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → missed call → flash call → SMS code |
+| Ladder | reuse → carrier silent → reverse WhatsApp → WhatsApp code → MO-SMS → flash call → SMS code → missed call (fallback) |
 | Weak-proof hold | 24 h after an SMS or WhatsApp code or a reverse proof, unless the bound device of the same account proves the number again; every held claim gets one "reply NO" notice |
 | Epoch hold | 72 h, `reversible_only`: after a SIM change, a port (network change within the home MCC), another account on a bound number, or a device key that differs from (or omits) the bound one (R1); only the bound device clears it early |
 
@@ -298,7 +298,7 @@ Full guide, with a 40-line in-house SMS gateway example: [`docs/CUSTOM_PROVIDERS
 |---|---|---|
 | `twilioVerify()` (Twilio Verify v2) | `sms_code` | **live-verified once** (2026-12-08: one real SMS, `verified: true`, trial account) |
 | `vonageVerify()` (Vonage Verify v2) | `sms_code` | **contract- and conformance-tested; live test pending** |
-| `sinchVerification()` (Sinch Verification, SMS) | `sms_code` | **live-verified (2026-12-09)**: end to end through the router to a real US number. A wrong code ends a Sinch verification; the router then closes it too (`attemptsLeft: 0`, a later check throws `TOO_MANY_ATTEMPTS`), so start a new one. The default code expiry sent to Sinch is now 10 minutes. |
+| `sinchVerification()` (Sinch Verification, SMS) | `sms_code` | **live-verified (2026-12-09)**: end to end through the router to a real US number. A wrong code (40003) leaves the verification open, and the router's attempt limit applies; a `FAIL`, `DENIED` or `ABORTED` status from Sinch closes it (`TOO_MANY_ATTEMPTS`). The default code expiry sent to Sinch is now 10 minutes. |
 | `africastalking()` | `sms_code`, `mo_sms`, `missed_call` | **tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers** |
 
 MessageBird is not included: its old Verify API serves only existing MessageBird accounts, and Bird (its rebrand) has a different API. See the CHANGELOG.

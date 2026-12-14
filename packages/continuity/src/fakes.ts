@@ -156,9 +156,10 @@ export function defaultSandboxProviders(): Provider[] {
 
 /**
  * What each named provider config can do, for sandbox simulation. Where a built-in adapter exists,
- * the simulation does exactly what that adapter does in live mode, no more: none of them has a SIM
- * lookup, and only Africa's Talking can send the "reply NO" notice. So sandbox results (simEpochStatus
- * `unknown`, caps that stay `reduced`, no notice) match what production will show.
+ * the simulation offers the same methods, SIM lookup and notice as that adapter in live mode: none of
+ * them has a SIM lookup, and only Africa's Talking can send the "reply NO" notice. So sandbox shows
+ * the same simEpochStatus (`unknown`), caps and notices as production. Not simulated: the vendor's
+ * code length (every sandbox code is "000000") and its own attempt or expiry rules.
  */
 const KNOWN: Record<string, { methods: Method[]; lookup: boolean; notice: boolean }> = {
   twilio: { methods: ["sms_code"], lookup: false, notice: false }, // twilioVerify()

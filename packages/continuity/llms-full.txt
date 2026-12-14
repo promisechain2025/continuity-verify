@@ -33,7 +33,7 @@ npm install @promisechain/continuity
 
 ## Defaults
 
-- Ladder: reuse, carrier silent, reverse WhatsApp, WhatsApp code, MO-SMS, missed call, flash call, SMS code last. Only methods a configured provider offers are used.
+- Ladder: reuse, carrier silent, reverse WhatsApp, WhatsApp code, MO-SMS, flash call, SMS code, then missed call as a fallback only (caller ID can be spoofed). Only methods a configured provider offers are used.
 - Expiry 10 minutes; 5 checks per verification; 5 starts per number per hour; pumping budget 200 SMS per prefix per UTC day.
 - No downgrade (a missed call ranks below an SMS code, since caller ID can be spoofed); no silent fallback to a weaker method; sends are not retried after a timeout, reset or 5xx.
 
@@ -42,7 +42,7 @@ npm install @promisechain/continuity
 | Adapter | Methods | Status |
 |---|---|---|
 | `twilioVerify({ accountSid, authToken, verifySid })` (without `verifySid` the SMS says "Continuity") | `sms_code` | live-verified once (2026-12-08, trial) |
-| `sinchVerification({ applicationKey, applicationSecret, expiry?, codeLength? })` | `sms_code` | live-verified (2026-12-09); a wrong code ends a Sinch verification (the router closes it too, `attemptsLeft: 0`); default expiry sent to Sinch is 10 minutes |
+| `sinchVerification({ applicationKey, applicationSecret, expiry?, codeLength? })` | `sms_code` | live-verified (2026-12-09); a wrong code leaves the verification open (router attempt limit applies); a `FAIL` status closes it (`TOO_MANY_ATTEMPTS`); default expiry sent to Sinch is 10 minutes |
 | `vonageVerify({ apiKey, apiSecret, brand, codeLength? })` (without `brand` the SMS says "Continuity") | `sms_code` | contract- and conformance-tested; live test pending |
 | `africastalking({ username, apiKey, sandbox, webhookAuth, ... })` | `sms_code`, `mo_sms`, `missed_call` | tested against mocked AT responses and the provider conformance kit; not live-tested, because AT delivers only to African numbers |
 

@@ -18,11 +18,11 @@ export function httpStatus(e: unknown): number {
     case "NOT_FOUND":
       return 404;
     case "EXPIRED":
+    case "TOO_MANY_ATTEMPTS": // this verification is closed: start a new one (don't back off and retry it)
       return 410;
     case "NO_PROVIDER_FOR_ROUTE": // no configured provider covers this number or device
       return 422;
     case "RATE_LIMITED":
-    case "TOO_MANY_ATTEMPTS":
       return 429;
     case "PROVIDER_ERROR":
       return 502;

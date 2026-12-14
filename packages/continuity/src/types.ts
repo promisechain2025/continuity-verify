@@ -1,13 +1,17 @@
-/** Proofs of phone possession, in default ladder order (DESIGN.md §3). */
+/**
+ * Proofs of phone possession, in default ladder order (DESIGN.md §3). A missed call comes after
+ * the SMS code: its only proof is a caller ID, which can be spoofed, so it is used only when an
+ * SMS code can't be (the prefix's SMS budget is spent, or the user excluded SMS).
+ */
 export const LADDER = [
   "reuse",
   "carrier_silent",
   "whatsapp_reverse",
   "whatsapp_code",
   "mo_sms",
-  "missed_call",
   "flash_call",
   "sms_code",
+  "missed_call",
 ] as const;
 
 export type Method = (typeof LADDER)[number];
@@ -23,9 +27,9 @@ export const CODE_METHODS: readonly Method[] = ["whatsapp_code", "sms_code"];
  * strength of the proof being reused, so it is not listed here.
  *
  * A missed call ranks below an SMS code: its only proof is the caller ID in the provider's
- * callback, which can be spoofed. It stays in the ladder (it costs nothing and is held like any
- * first proof), but it never raises the no-downgrade floor, and an account whose strongest factor
- * is an SMS code or better is not offered one.
+ * callback, which can be spoofed. It is last in the ladder (a fallback when SMS can't be used),
+ * it never raises the no-downgrade floor, and an account whose strongest factor is an SMS code
+ * or better is not offered one.
  */
 export const METHOD_STRENGTH: Record<Exclude<Method, "reuse">, number> = {
   carrier_silent: 3,
@@ -205,12 +209,6 @@ export interface WebhookRequest {
   remoteIp?: string;
 }
 
-export interface ProviderCheckResult {
-  ok: boolean;
-  /** The provider has ended this verification; no later code can pass. */
-  closed?: boolean;
-}
-
 /** The provider interface. Real adapters (Twilio, Africa's Talking, ...) implement this later. */
 export interface Provider {
   name: string;
@@ -224,11 +222,10 @@ export interface Provider {
   sandboxOnly?: boolean;
   start?(req: ProviderStartRequest): Promise<ProviderStartResult>;
   /**
-   * `ok: false` for a wrong or expired code (never throw for that). Add `closed: true` when the
-   * provider has ended the verification and will refuse every later code (Sinch does after one
-   * wrong code): the router then closes it too, so the app is told to start a new one.
+   * `{ ok: false }` for a wrong code (never throw for that). When the vendor has ended the
+   * verification and will refuse every later code, throw TOO_MANY_ATTEMPTS: the router closes it.
    */
-  check?(req: ProviderCheckRequest): Promise<ProviderCheckResult>;
+  check?(req: ProviderCheckRequest): Promise<{ ok: boolean }>;
   /** Plain-text notice ("reply NO to cancel"). */
   sendNotice?(phone: string, text: string): Promise<void>;
   lookupSimSwap?(phone: string): Promise<SimLookup>;
