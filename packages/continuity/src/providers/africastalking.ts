@@ -55,6 +55,7 @@ export const AFRICASTALKING_DEFAULT_PREFIXES = [
   "+265", // Malawi
   "+260", // Zambia
   "+233", // Ghana
+  "+251", // Ethiopia
 ];
 
 export type AfricasTalkingWebhookAuth =

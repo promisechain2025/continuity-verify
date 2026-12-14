@@ -19,7 +19,11 @@ Fixes from the third review of 0.4.0 (2026-12-14). These change behaviour caller
   - they send `Retry-After` when the library gives one;
   - the live snippets pass `verifySid`, so the SMS is not branded "Continuity".
 
+### Added
+- **Africa's Talking: Ethiopia (`+251`) is in the default prefixes.** `africastalking()` now covers `+251` by default, next to `+254`, `+234`, `+256`, `+255`, `+250`, `+265`, `+260` and `+233`. Override with `prefixes` as before. Africa's Talking lists Ethiopia for bulk SMS (https://help.africastalking.com/en/articles/2727792-which-countries-are-africa-s-talking-products-in). The adapter is still not live-tested.
+
 ### Docs
+- **Sinch Verification: live-verified to Ethiopia.** On 2026-12-13 the Sinch adapter was live-verified end to end through the router to an Ethiopian number (`+251`): start accepted, 4-digit code, report `SUCCESSFUL`, check `verified: true`. The earlier live verification (2026-12-09) was to a US number.
 - Corrected overclaims:
   - the package headline no longer lists SIM-change holds as on by default without a lookup;
   - "every item is on by default" now notes the items that need something you supply;

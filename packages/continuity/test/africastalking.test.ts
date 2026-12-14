@@ -113,6 +113,18 @@ describe("africastalking: config", () => {
     expect(p.sandboxOnly).toBe(false);
     expect(p.prefixes).toContain("+254");
     expect(p.prefixes).toContain("+234");
+    expect(p.prefixes).toContain("+251");
+  });
+
+  it("routes an Ethiopian number to Africa's Talking by default, and not a number outside its prefixes", async () => {
+    const m = mockFetch([atJson(101)]);
+    const clock = createTestClock();
+    const at = africastalking(cfg(m.fn, { sandbox: false, username: "myapp", store: new PersistentTestStore(clock) }));
+    const v = new Continuity({ mode: "live", providers: [at], store: new PersistentTestStore(clock), hmacKey: "k".repeat(32), clock });
+    const s = await v.start("+251911234567", { appId: "demo" });
+    expect(s.method).toBe("sms_code");
+    expect(m.calls).toHaveLength(1);
+    await expect(v.start("+12025550123", { appId: "demo" })).rejects.toMatchObject({ code: "NO_PROVIDER_FOR_ROUTE" });
   });
 });
 

@@ -6,7 +6,7 @@ Key facts:
 
 - Pre-release, Apache-2.0, zero runtime dependencies. Sandbox is the default (fake providers, nothing is sent, nothing is charged). Live mode needs `mode: "live"`, a persistent store, an `hmacKey` of at least 32 bytes and real providers.
 - You choose the provider. Built-in adapters: Twilio Verify, Vonage Verify, Sinch Verification (SMS code only; no notice, no lookup), Africa's Talking (adds MO-SMS, missed call and the "reply NO" notice); or write your own `Provider` (about 40 lines) and run the conformance kit.
-- Testing status: Twilio Verify is live-verified once (2026-12-08, trial). Sinch Verification is live-verified (2026-12-09). Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the conformance kit; not live-tested, because AT delivers only to African numbers.
+- Testing status: Twilio Verify is live-verified once (2026-12-08, trial). Sinch Verification is live-verified (2026-12-09, and to Ethiopia +251 on 2026-12-13). Vonage Verify is contract- and conformance-tested; live test pending. Africa's Talking is tested against mocked AT responses and the conformance kit; not live-tested, because AT delivers only to African numbers.
 - Holds and caps: SIM-change hold 72 h (only with a SIM-swap lookup you supply: no built-in adapter has one, so with Twilio, Vonage or Sinch alone it never fires and caps stay `reduced`), new-binding hold 72 h, weak-proof hold 24 h, device-unknown hold 24 h; no downgrade; pumping breaker; rate limits (5 starts per number per hour, 5 checks per verification, 10-minute expiry).
 - Not a login system and not a recovery factor: `purpose: "recovery"` is refused.
 
