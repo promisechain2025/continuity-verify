@@ -21,6 +21,9 @@ Released as **0.5.0**: it changes behaviour that callers can see, so it is not a
 - If you catch errors from `check` with Sinch, handle `TOO_MANY_ATTEMPTS` as "this verification is closed; start a new one". A wrong code does not close a Sinch verification.
 - If your sandbox tests assert `simEpochStatus: "unchanged"`, caps `normal`, a notice, or `whatsapp_code` for a named Twilio/Vonage config, update them to the live adapter's behaviour.
 - If you copied the examples' HTTP mapping, `TOO_MANY_ATTEMPTS` is now 410 instead of 429.
+- Bindings that 0.4.0 wrote after a missed call keep strength 2, and no later proof lowers it; delete such a binding from your store to clear it.
+- Africa's Talking: `+251` (Ethiopia) is now covered by default; pass `prefixes` to keep the old list.
+- No API removals: the public `Provider` interface is unchanged from 0.4.0.
 
 ### Changed
 - **A missed call now ranks below an SMS code, and comes after it in the ladder.** Its only proof is the caller ID in the provider's callback, which can be spoofed. `METHOD_STRENGTH.missed_call` is 0 (was 2), and `LADDER` ends `... flash_call, sms_code, missed_call`: a missed call is used only when an SMS code can't be (the prefix's SMS budget is spent, or the user excluded SMS), it never raises the no-downgrade floor, and an account that holds an SMS code or better is not offered one. Before, a missed call was preferred over SMS and then became the account's strongest factor, so a later SMS code was refused with `DOWNGRADE_REFUSED`. When the SMS budget is spent and a missed call is already in flight for the number, the router still falls back to another inbound flow rather than refusing.
