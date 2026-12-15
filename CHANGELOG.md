@@ -4,7 +4,26 @@ All notable changes to `@promisechain/continuity` are recorded here. Versions fo
 
 ## [Unreleased]
 
-Fixes from the third review of 0.4.0 (2026-12-14). These change behaviour callers can see, so the next release is 0.5.0, not a patch.
+## [0.5.0] - 2026-12-14 (pre-release)
+
+Released as **0.5.0**: it changes behaviour that callers can see, so it is not a patch (ROADMAP R7). It includes #16 (Africa's Talking `+251`) and #17 (fixes from the third review of 0.4.0). See *Upgrading from 0.4* below.
+
+### Breaking / behaviour changes for callers
+- **Missed-call ladder reorder.** `LADDER` now ends `... flash_call, sms_code, missed_call` (was `... mo_sms, missed_call, flash_call, sms_code`). When a provider offers both an SMS code and a missed call and nothing earlier applies, `start` now chooses `sms_code` where 0.4.0 chose `missed_call`; a missed call is used only when an SMS code can't be (the prefix's SMS budget is spent, or SMS is excluded). Code that reads or relies on the order of `LADDER` sees the new order.
+- **Missed-call strength lowered.** `METHOD_STRENGTH.missed_call` is 0 (was 2). Bindings written from 0.5.0 on after a missed call store strength 0, so a later SMS code is no longer refused as a downgrade. Bindings that 0.4.0 wrote keep strength 2 (see *Stored bindings are not migrated* below).
+- **Sinch terminal statuses now throw.** A `FAIL`, `DENIED` or `ABORTED` status from Sinch makes `check` throw `TOO_MANY_ATTEMPTS` (and the router closes the verification) where 0.4.0 returned a result with `verified: false`. Callers that catch errors from `check` will now see this error; a wrong code (40003) is unchanged and stays `verified: false`.
+- **Sandbox named configs behave differently.** `{ name: "twilio" }`, `"vonage"` and `"sinch"` in sandbox now simulate an SMS code only, with no SIM lookup and no notice, so sandbox results change: `simEpochStatus` is `unknown` (was `"unchanged"`), caps stay `reduced`, no "reply NO" notice is sent, and the quickstart starts with `sms_code` instead of `whatsapp_code`. `"africastalking"` no longer simulates a lookup.
+- **A closed verification reports `attemptsLeft: 0`.** Code that read `attemptsLeft` on a failed verification now sees 0.
+- **Not a breaking change:** the `closed` flag on `Provider.check` (and the type `ProviderCheckResult`) existed only on the unreleased #17 branch and was removed before release, so no published version ever had it. The public `Provider.check` signature is the same as in 0.4.0.
+
+### Upgrading from 0.4
+- If you use Africa's Talking with `voiceNumber` and missed calls, expect SMS codes to be chosen first, and missed calls only as a fallback.
+- If you catch errors from `check` with Sinch, handle `TOO_MANY_ATTEMPTS` as "this verification is closed; start a new one". A wrong code does not close a Sinch verification.
+- If your sandbox tests assert `simEpochStatus: "unchanged"`, caps `normal`, a notice, or `whatsapp_code` for a named Twilio/Vonage config, update them to the live adapter's behaviour.
+- If you copied the examples' HTTP mapping, `TOO_MANY_ATTEMPTS` is now 410 instead of 429.
+- Bindings that 0.4.0 wrote after a missed call keep strength 2, and no later proof lowers it; delete such a binding from your store to clear it.
+- Africa's Talking: `+251` (Ethiopia) is now covered by default; pass `prefixes` to keep the old list.
+- No API removals: the public `Provider` interface is unchanged from 0.4.0.
 
 ### Changed
 - **A missed call now ranks below an SMS code, and comes after it in the ladder.** Its only proof is the caller ID in the provider's callback, which can be spoofed. `METHOD_STRENGTH.missed_call` is 0 (was 2), and `LADDER` ends `... flash_call, sms_code, missed_call`: a missed call is used only when an SMS code can't be (the prefix's SMS budget is spent, or the user excluded SMS), it never raises the no-downgrade floor, and an account that holds an SMS code or better is not offered one. Before, a missed call was preferred over SMS and then became the account's strongest factor, so a later SMS code was refused with `DOWNGRADE_REFUSED`. When the SMS budget is spent and a missed call is already in flight for the number, the router still falls back to another inbound flow rather than refusing.
